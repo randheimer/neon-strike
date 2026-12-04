@@ -191,8 +191,28 @@ def online(browser, url, output):
         b.evaluate("document.dispatchEvent(new MouseEvent('mousemove', {movementY: 135, movementX: 0}))")
     capture(b, output, "online-match")
     b.keyboard.down("w")
-    b.wait_for_timeout(350)
+    sample = b.evaluate("""() => new Promise(resolve => {
+      const hp = document.getElementById('hp');
+      const ammo = document.getElementById('ammo');
+      const observed = new MutationObserver(list => mutations += list.length);
+      let mutations = 0, last = 0, gaps = [], start = performance.now();
+      observed.observe(hp, {childList:true});
+      observed.observe(ammo, {childList:true});
+      function frame(now) {
+        if (last) gaps.push(now - last);
+        last = now;
+        if (performance.now() - start < 1000) requestAnimationFrame(frame);
+        else {
+          observed.disconnect();
+          gaps.sort((a,b) => a-b);
+          resolve({frames:gaps.length, p95ms:gaps[Math.floor(gaps.length * .95)], hudMutations:mutations});
+        }
+      }
+      requestAnimationFrame(frame);
+    })""")
     b.keyboard.up("w")
+    print(f"Online frame sample: {sample}")
+    assert sample["hudMutations"] < 6, "Unchanged HP/ammo queued redundant UI updates"
     assert any(isinstance(frame, bytes) and len(frame) == 22 and frame[0] == 0x11 and frame[6] & 1
                for frame in sent_by_page[b]), "No Forward input frame sent by Chromium"
     assert all(any(isinstance(frame, bytes) and frame[0] == 0x12 for frame in received_by_page[page])
