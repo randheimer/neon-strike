@@ -3678,6 +3678,12 @@ struct SkyOut{@builtin(position) pos:vec4<f32>,@location(0) uv:vec2<f32>};
     $("ammo").style.color =
       p.ammo[p.weapon] <= Math.ceil(w.max * 0.2) ? "#ffae87" : "";
   }
+  function hudText(id: string, value: string | number) {
+    const node = $(id);
+    const text = String(value ?? "");
+    if (node.textContent !== text) node.textContent = text;
+  }
+  let lastFeedHtml = "";
   function hud() {
     opticHUD();
     let p = player,
@@ -3691,15 +3697,15 @@ struct SkyOut{@builtin(position) pos:vec4<f32>,@location(0) uv:vec2<f32>};
         ),
       );
     $("cross").style.setProperty("--gap", gap + "px");
-    $("hp").textContent = Math.ceil(p.hp);
+    hudText("hp", Math.ceil(p.hp));
     $("health").style.width = p.hp + "%";
     $("dashbar").style.width = (1 - p.dash / 2.4) * 100 + "%";
     $("dashlabel").textContent = p.sprint
       ? "SPRINT"
       : (matchType === "royale" ? "T" : "Q") +
         (p.dash ? " · Dash lädt" : " · Dash bereit");
-    $("reserve").textContent = p.reserve[p.weapon];
-    $("armorValue").textContent = Math.ceil(p.armor);
+    hudText("reserve", p.reserve[p.weapon]);
+    hudText("armorValue", Math.ceil(p.armor));
     $("armorFill").style.width = p.armor + "%";
     $("hp").style.color = p.hp < 26 ? "#ff8b79" : "";
     let effects = [
@@ -3720,8 +3726,7 @@ struct SkyOut{@builtin(position) pos:vec4<f32>,@location(0) uv:vec2<f32>};
         "VERSTÄRKUNG " + enemies.filter((e) => e.guard).length + " / 3";
     }
     $("cross").classList.toggle("head", headFlash > 0);
-    $("kills").textContent = kills;
-    $("wave").textContent = String(wave).padStart(2, "0");
+    hudText("kills", kills);
     $("matchlabel").textContent = {
       gun: "GUN GAME",
       survival: "WELLE",
@@ -3741,8 +3746,8 @@ struct SkyOut{@builtin(position) pos:vec4<f32>,@location(0) uv:vec2<f32>};
           : matchType === "survival"
             ? String(wave).padStart(2, "0")
             : kills + " / " + goal;
-    $("remaining").textContent = enemies.length + " aktive Bots";
-    $("mapname").textContent = maps[mapIndex].name.toUpperCase();
+    if (!online.joinedGame) hudText("remaining", enemies.length + " aktive Bots");
+    hudText("mapname", maps[mapIndex].name.toUpperCase());
     ($("progress").firstElementChild! as LegacyValue).style.width =
       (matchType === "gun"
         ? (kills / (weapons.length * 4)) * 100
@@ -3751,11 +3756,15 @@ struct SkyOut{@builtin(position) pos:vec4<f32>,@location(0) uv:vec2<f32>};
           : matchType === "survival"
             ? (100 * enemies.length) / Math.max(1, queue + enemies.length)
             : Math.min(100, (kills / goal) * 100)) + "%";
-    $("feed").innerHTML = feed.map((f) => "<div>" + f.msg + "</div>").join("");
-    $("score").textContent = score;
-    $("best").textContent = "REKORD " + best;
-    $("ammo").textContent = p.ammo[p.weapon];
-    $("weapon").textContent = weapons[p.weapon].name.slice(5);
+    const feedHtml = feed.map((f) => "<div>" + f.msg + "</div>").join("");
+    if (feedHtml !== lastFeedHtml) {
+      lastFeedHtml = feedHtml;
+      $("feed").innerHTML = feedHtml;
+    }
+    hudText("score", score);
+    hudText("best", "REKORD " + best);
+    hudText("ammo", p.ammo[p.weapon]);
+    hudText("weapon", weapons[p.weapon].name.slice(5));
     updateWeaponHUD(p);
     let d = damageEvents.at(-1);
     $("damageNumber").textContent = d
@@ -4742,6 +4751,8 @@ struct SkyOut{@builtin(position) pos:vec4<f32>,@location(0) uv:vec2<f32>};
     gl.uniform4f(U.uTerrain, ...h);
     box(x, 0, z, TILE, 1, TILE, c, 0, 0, 0, 2);
   }
+  // Static terrain never changes during an online match. Cache heights and tint once per tile.
+  const onlineTerrainTiles = new Map<number, { h: number[]; c: number[] }>();
   function islandWorld() {
     let p = player,
       preview =
@@ -4759,10 +4770,14 @@ struct SkyOut{@builtin(position) pos:vec4<f32>,@location(0) uv:vec2<f32>};
         let X = (ix + 0.5) * TILE - 3072,
           Z = (iz + 0.5) * TILE - 3072;
         if (Math.hypot(X - px, Z - pz) > range) continue;
-        let h = tileHeights(ix, iz),
-          avg = h.reduce((a, b) => a + b, 0) / 4,
-          c = biome(X, Z, avg);
-        terrainPatch(X, Z, h, c);
+        const key = iz * 48 + ix;
+        let tile = online.joinedGame ? onlineTerrainTiles.get(key) : undefined;
+        if (!tile) {
+          const h = tileHeights(ix, iz);
+          tile = { h, c: biome(X, Z, (h[0]! + h[1]! + h[2]! + h[3]!) / 4) };
+          if (online.joinedGame) onlineTerrainTiles.set(key, tile);
+        }
+        terrainPatch(X, Z, tile.h, tile.c);
       }
     if (gl.isSoftware) gl.flush();
     for (let b of blocks) {
@@ -5900,6 +5915,7 @@ struct SkyOut{@builtin(position) pos:vec4<f32>,@location(0) uv:vec2<f32>};
     if (br.build && fire && br.placeCool <= 0 && $("bigMap").hidden)
       placeBuild();
   }
+  const onlineIslandBackdrops = new WeakMap<HTMLCanvasElement, HTMLCanvasElement>();
   function drawIslandMap(cv: HTMLCanvasElement, large: LegacyValue) {
     let ctx = cv.getContext("2d"),
       W = cv.width,
@@ -5907,15 +5923,28 @@ struct SkyOut{@builtin(position) pos:vec4<f32>,@location(0) uv:vec2<f32>};
       scale = W / 6144,
       q = (v: LegacyValue) => (v + 3072) * scale;
     ctx!.clearRect(0, 0, W, H);
-    let tile = large ? 128 : 256;
-    for (let x = -3072; x < 3072; x += tile)
-      for (let z = -3072; z < 3072; z += tile) {
-        let c = biome(x, z, terrain(x + tile / 2, z + tile / 2)).map((v) =>
-          Math.round(v * 255),
-        );
-        ctx!.fillStyle = "rgb(" + c.join(",") + ")";
-        ctx!.fillRect(q(x), q(z), tile * scale + 1, tile * scale + 1);
+    const drawTerrain = (target: CanvasRenderingContext2D) => {
+      let tile = large ? 128 : 256;
+      for (let x = -3072; x < 3072; x += tile)
+        for (let z = -3072; z < 3072; z += tile) {
+          const c = biome(x, z, terrain(x + tile / 2, z + tile / 2)).map((v) =>
+            Math.round(v * 255),
+          );
+          target.fillStyle = "rgb(" + c.join(",") + ")";
+          target.fillRect(q(x), q(z), tile * scale + 1, tile * scale + 1);
+        }
+    };
+    if (online.joinedGame) {
+      let backdrop = onlineIslandBackdrops.get(cv);
+      if (!backdrop || backdrop.width !== W || backdrop.height !== H) {
+        backdrop = document.createElement("canvas");
+        backdrop.width = W;
+        backdrop.height = H;
+        drawTerrain(backdrop.getContext("2d")!);
+        onlineIslandBackdrops.set(cv, backdrop);
       }
+      ctx!.drawImage(backdrop, 0, 0);
+    } else drawTerrain(ctx!);
     ctx!.strokeStyle = "#e2f2ff";
     ctx!.lineWidth = large ? 2 : 1;
     ctx!.beginPath();
@@ -5987,8 +6016,9 @@ struct SkyOut{@builtin(position) pos:vec4<f32>,@location(0) uv:vec2<f32>};
     $("cross").style.visibility = br.phase === "ground" ? "visible" : "hidden";
     $("buildHud").hidden = !(br.phase === "ground");
     $("matchlabel").textContent = "BATTLE ROYALE";
-    $("wave").textContent =
-      enemies.length + br.airBots.length + 1 + " / " + (ROYALE_BOTS + 1);
+    hudText("wave", online.joinedGame
+      ? netDeltaState + " / " + (online.latest?.total ?? 0)
+      : enemies.length + br.airBots.length + 1 + " / " + (ROYALE_BOTS + 1));
     $("remaining").textContent =
       br.phase === "ground"
         ? "Überlebende · Zone " + Math.round(br.radius) + " m"
@@ -6742,7 +6772,7 @@ struct SkyOut{@builtin(position) pos:vec4<f32>,@location(0) uv:vec2<f32>};
         : "ZUSCHAUER · WARTE AUF TEILNEHMER";
       if (br && !focus) br.phase = "ground";
     }
-    $("onlineDead").hidden = !dead;
+    if ($("onlineDead").hidden === dead) $("onlineDead").hidden = !dead;
     if (netEyeFix) {
       const ease = Math.exp(-dt * 13);
       netEyeFix.x *= ease;
@@ -6754,17 +6784,10 @@ struct SkyOut{@builtin(position) pos:vec4<f32>,@location(0) uv:vec2<f32>};
       ((p.moving ? Math.sin(p.walk) * 0.042 : 0) - p.bob) *
       Math.min(1, dt * 10);
     if (mode === "playing" && netPositioned && now >= netHudAt) {
-      netHudAt = now + 30;
+      netHudAt = now + 50;
       hud();
       if (br) royaleHUD();
-      $("remaining").textContent =
-        netDeltaState +
-        (br
-          ? " Überlebende · Zone " + Math.round(br.radius) + " m"
-          : " Teilnehmer sichtbar");
-      if (br)
-        $("wave").textContent =
-          netDeltaState + " / " + (online.latest?.total ?? 100);
+      if (!br) hudText("remaining", netDeltaState + " Teilnehmer sichtbar");
     }
     if (
       netScoreOpen &&

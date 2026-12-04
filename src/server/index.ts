@@ -36,7 +36,7 @@ export function startServer(options:Partial<ServerConfig>={}) {
   const peers=new Map<number,Player>(), profiles=new Map<string,Player>(), rooms=new Map<string,Room>(), sockets=new Set<Socket>();
   const root=resolve(cfg.staticDir);
   const createdAt=Date.now();
-  let nextId=1, stopping=false, latestTickMs=0, stepCount=0, snapshotPhase=0;
+  let nextId=1, stopping=false, latestTickMs=0, stepCount=0, snapshotPhase=0, snapshotPending=false;
   let loop:ReturnType<typeof setInterval>|undefined;
 
   function warn(e:unknown){if(cfg.logLevel!=='silent')console.warn('[neon]',e instanceof Error?e.message:String(e));}
@@ -297,9 +297,11 @@ export function startServer(options:Partial<ServerConfig>={}) {
     for(const p of members(r)){p.ready=false;p.profile=store.profile(p.profile.id)??p.profile;}
     cast(r,{type:'result',winner:s.winner,scores:board(s.entities)});castLobby(r);
   }
-  function advance(){
+  function advance(lastInBatch:boolean){
     const t=performance.now();stepCount++;snapshotPhase+=cfg.snapshotRate;
-    const sendFrame=snapshotPhase>=cfg.tickRate;if(sendFrame)snapshotPhase-=cfg.tickRate;
+    if(snapshotPhase>=cfg.tickRate){snapshotPhase-=cfg.tickRate;snapshotPending=true;}
+    // During timer catch-up, keep every simulation tick but send only the latest state.
+    const sendFrame=lastInBatch&&snapshotPending;if(sendFrame)snapshotPending=false;
     for(const r of rooms.values()){
       const sim=r.sim;
       if(r.status!=='playing'||!sim)continue;
@@ -390,8 +392,9 @@ export function startServer(options:Partial<ServerConfig>={}) {
   });
   const stepMs=1000/cfg.tickRate;let nextStep=performance.now()+stepMs;
   loop=setInterval(()=>{
-    const now=performance.now();let ticks=0;
-    while(now>=nextStep&&ticks<4){advance();nextStep+=stepMs;ticks++;}
+    const now=performance.now();
+    const due=now<nextStep?0:Math.min(4,1+Math.floor((now-nextStep)/stepMs));
+    for(let i=0;i<due;i++){advance(i===due-1);nextStep+=stepMs;}
     if(now-nextStep>stepMs*4)nextStep=now+stepMs;
   },Math.max(4,Math.floor(stepMs/2)));
   async function stop(){
