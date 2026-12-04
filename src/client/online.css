@@ -1,0 +1,39 @@
+.ns-online{width:min(100%,1040px);margin:38px auto 60px}.ns-online-title,.ns-online-split,.ns-online-controls,.ns-inline{display:flex;align-items:center;justify-content:space-between;gap:12px;flex-wrap:wrap}.ns-online-title h1{font-size:clamp(34px,6vw,64px);line-height:1;margin:8px 0 16px}.ns-online-title b{color:#e1c08e}.ns-online-nav{display:flex;gap:7px;flex-wrap:wrap;padding:0 0 14px;border-bottom:1px solid var(--line)}.ns-online-nav .current{background:#e1c08e;color:#171a1b}.ns-online-stack,.ns-online-stack form{display:grid;gap:16px}.ns-online-stack form{background:#151a1de8;border:1px solid var(--line);padding:16px;justify-items:start}.ns-online-stack form[hidden],.ns-online-stack aside[hidden]{display:none}.ns-online-stack p{color:#c1c6c8;margin:0}.ns-online-stack h2{margin:0 0 7px;font-size:19px}.ns-online-fields{width:100%;display:grid;grid-template-columns:repeat(auto-fit,minmax(170px,1fr));align-items:end;gap:12px}.ns-online label{display:grid;gap:6px;color:#c6c7c5}.ns-online input,.ns-online select,.ns-online-chat input{background:#171c1e;color:#f3f1ec;border:1px solid #ffffff50;padding:9px 10px;max-width:100%;min-width:0}.ns-online .ns-online-check{display:flex;align-items:center;gap:7px}.ns-online-list{padding:0;list-style:none;border-top:1px solid var(--line);margin:10px 0}.ns-online-list li{display:flex;align-items:center;justify-content:space-between;gap:12px;padding:12px 0;border-bottom:1px solid var(--line)}.ns-online-list small{display:block;color:#a9afb3;margin-top:3px}.ns-online-error{color:#ffc399;min-height:1em}.ns-online-stack .ns-inline{display:flex;margin-top:10px;justify-content:start;padding:9px}.ns-online-results{margin-top:24px}.ns-score{border-collapse:collapse;width:100%;text-align:left}.ns-score td,.ns-score th{padding:9px;border-bottom:1px solid var(--line)}.ns-online-chat,.ns-online-info,.ns-online-score,.ns-online-dead{position:fixed;z-index:4;border:1px solid var(--line);background:#121719e8;padding:9px 12px;color:#f4efe6}.ns-online-chat[hidden],.ns-online-info[hidden],.ns-online-score[hidden],.ns-online-dead[hidden]{display:none}.ns-online-info{right:12px;top:12px;font-size:11px;pointer-events:none}.ns-online-chat{left:16px;top:175px;width:min(320px,75vw);font-size:12px}.ns-online-chat p{margin:2px 0;overflow-wrap:anywhere}.ns-online-chat form{margin-top:9px;display:grid;gap:5px}.ns-online-score{top:22%;left:50%;transform:translateX(-50%);width:min(560px,90%);max-height:58%;overflow:auto}.ns-online-dead{top:33%;left:50%;transform:translateX(-50%);pointer-events:none;text-align:center}.ns-online-score h2{margin:0 0 9px}.ns-online-score small,.ns-online-chat small{color:#a9afb3}.ns-online-chat [data-match-chat-messages]{max-height:105px;overflow:auto}@media(max-width:600px){.ns-online{margin-top:20px}.ns-online-nav button{padding:7px}.ns-online-chat{top:145px}}
+.ns-online-info{max-width:min(300px,29vw);text-align:right;font-variant-numeric:tabular-nums;line-height:1.55}.ns-online-info[data-disconnected]{border-color:#ad704f;color:#ffd9ac}@media(max-width:850px){.ns-online-info{top:104px;max-width:42vw;font-size:10px}}
+
+.ns-online [data-net-server-password][hidden]{display:none}
+
+/* Multiplayer lobby and map selector */
+.ns-online{--ns-panel:#151a20;--ns-muted:#b2b9c3;--ns-gold:#e9c993}
+.ns-online-nav{gap:6px;padding:6px;border:1px solid #ffffff20;background:#11161b;border-radius:12px}
+.ns-online-nav button{flex:1 1 124px;border-radius:8px;min-height:42px}
+.ns-online-stack form{width:100%;box-sizing:border-box;padding:clamp(14px,3vw,26px);border-radius:14px;background:linear-gradient(145deg,#191f26,#12171c)}
+.ns-online-stack form h2{font-size:clamp(20px,3vw,27px);letter-spacing:-.03em;color:#f6eee2}
+.ns-online input,.ns-online select{border-radius:8px;min-height:40px}
+.ns-online-fields{grid-template-columns:repeat(auto-fit,minmax(min(100%,165px),1fr))}
+.ns-online [data-net-lobby]>.ns-online-split{padding:16px;background:var(--ns-panel);border:1px solid #ffffff20;border-radius:12px}
+.ns-online [data-net-lobby]>.ns-map-picker{margin:14px 0}
+.ns-map-picker{width:100%;max-width:100%;border:1px solid #ffffff26;border-radius:12px;background:#11161c;overflow:hidden}
+.ns-map-picker>summary{list-style:none;display:grid;grid-template-columns:clamp(82px,24vw,180px) minmax(0,1fr) 24px;align-items:center;gap:14px;cursor:pointer;padding:9px 13px 9px 9px;background:#1a222b}
+.ns-map-picker>summary::-webkit-details-marker{display:none}
+.ns-map-picker>summary:focus-visible,.ns-online .ns-map-option:focus-visible{outline:2px solid #f4d293;outline-offset:-3px}
+.ns-map-visual,.ns-map-thumb{display:block;position:relative;overflow:hidden;border-radius:8px;background:#111819;aspect-ratio:16/9}
+.ns-map-visual img,.ns-map-visual svg,.ns-map-thumb img,.ns-map-thumb svg{width:100%;height:100%;display:block;object-fit:cover}
+.ns-map-visual svg,.ns-map-thumb svg{background:radial-gradient(ellipse,#34464d,#141c22)}
+.ns-map-copy{display:grid;gap:4px;min-width:0}
+.ns-map-copy small,.ns-map-panel-head small,.ns-map-option-label small{color:var(--ns-muted);font-size:11px}
+.ns-map-copy small{color:var(--ns-gold);letter-spacing:.1em}
+.ns-map-copy strong{font-size:clamp(16px,3vw,25px);color:#fff6e8}
+.ns-map-copy>span{font-size:12px;color:#c1c8ce;overflow-wrap:anywhere}
+.ns-map-chevron{text-align:center;color:var(--ns-gold);font-size:24px;line-height:1}
+.ns-map-picker[open] .ns-map-chevron{transform:rotate(180deg)}
+.ns-map-panel{padding:12px;border-top:1px solid #ffffff20}
+.ns-map-panel-head{display:flex;justify-content:space-between;align-items:center;gap:10px;margin-bottom:10px}
+.ns-map-grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(min(100%,145px),1fr));gap:8px;max-height:min(48vh,400px);overflow:auto;padding:2px 6px 5px 2px;overscroll-behavior:contain}
+.ns-online .ns-map-option{min-width:0;display:grid;gap:6px;text-align:left;background:#192129;border:1px solid #ffffff24;border-radius:9px;padding:6px;min-height:0;line-height:1.28;text-transform:none;letter-spacing:normal;color:#f5eee4;justify-items:stretch}
+.ns-online .ns-map-option:hover{background:#24303a;border-color:#c3a775}
+.ns-online .ns-map-option[aria-pressed=true]{border-color:#e9c993;background:#322b23}
+.ns-map-option-label{display:grid;gap:2px;padding:0 3px 4px;overflow-wrap:anywhere}
+@media(max-width:450px){.ns-map-picker>summary{gap:8px}.ns-map-grid{grid-template-columns:repeat(2,minmax(0,1fr))}.ns-online-nav button{flex-basis:40%}}
+
+.ns-map-field{width:100%;min-width:0}

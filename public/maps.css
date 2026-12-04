@@ -1,0 +1,208 @@
+#overlay:has(.map-room) {
+  background: #111419;
+}
+body:has(.map-room) #fpsLabel {
+  visibility: hidden;
+}
+.map-room {
+  margin: 18px 0 42px;
+  color: #f5f2e7;
+}
+.map-room-top {
+  display: flex;
+  justify-content: space-between;
+  align-items: end;
+  gap: 12px;
+  margin: 12px 0 18px;
+}
+.map-room-top h1 {
+  font-size: clamp(34px, 6.3vw, 83px);
+  letter-spacing: -0.07em;
+  line-height: 1.04;
+  margin: 2px 0 0;
+}
+.map-room-top > p,
+.map-inspection-copy > p {
+  color: #c6c6bd;
+  margin: 0;
+  line-height: 1.5;
+}
+.map-room .map-room-kicker {
+  font-size: 11px;
+  font-weight: 750;
+  letter-spacing: 0.16em;
+  color: #ffcf6a;
+  margin: 0 0 7px;
+  text-transform: uppercase;
+}
+.map-inspection {
+  display: grid;
+  grid-template-columns: minmax(0, 1.55fr) minmax(0, 1fr);
+  background: #191d21;
+  border: 1px solid #ffffff24;
+  border-top: 2px solid var(--map-tone);
+}
+.map-inspection-image {
+  position: relative;
+  min-height: 278px;
+  max-height: 430px;
+  overflow: hidden;
+  background: #272b31;
+}
+.map-inspection-image img,
+.map-inspection-image svg {
+  display: block;
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  position: absolute;
+  inset: 0;
+  object-position: center 65%;
+}
+.map-inspection-image.has-plan svg {
+  inset: 8% 18%;
+  width: 64%;
+  height: 84%;
+}
+.map-inspection-image.has-plan {
+  background:
+    repeating-linear-gradient(90deg, transparent 0 31px, #ffffff08 32px 33px),
+    repeating-linear-gradient(0deg, #181c21 0 31px, #ffffff08 32px 33px);
+}
+.map-inspection-caption {
+  position: absolute;
+  bottom: 12px;
+  left: 12px;
+  background: #111419e8;
+  color: #e6e1d8;
+  font-size: 10px;
+  font-weight: 700;
+  letter-spacing: 0.12em;
+  padding: 8px 10px;
+  border-left: 2px solid var(--map-tone);
+}
+.map-inspection-copy {
+  padding: clamp(16px, 3vw, 48px);
+}
+.map-inspection-copy h2 {
+  font-size: clamp(28px, 5vw, 62px);
+  letter-spacing: -0.06em;
+  line-height: 1;
+  margin: 7px 0 12px;
+}
+.map-inspection dl {
+  display: flex;
+  gap: 25px;
+  border-top: 1px solid #ffffff20;
+  margin: 24px 0 18px;
+  padding-top: 12px;
+}
+.map-inspection dt {
+  font-size: 10px;
+  text-transform: uppercase;
+  color: #adb0b4;
+  letter-spacing: 0.13em;
+}
+.map-inspection dd {
+  margin: 4px 0 0;
+  font-weight: 650;
+}
+.map-inspection button span {
+  margin-left: 8px;
+}
+.map-room-filters {
+  display: flex;
+  gap: 6px;
+  flex-wrap: wrap;
+  margin: 25px 0 12px;
+}
+.map-room-filters button {
+  background: #1b2024;
+  padding: 9px 13px;
+}
+.map-room-filters button[aria-pressed="true"] {
+  color: #111419;
+  background: #f9cb72;
+  border-color: #f9cb72;
+}
+.map-room-filters small {
+  color: inherit;
+  opacity: 0.76;
+  margin-left: 8px;
+}
+.map-room-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(min(100%, 207px), 1fr));
+  gap: 10px;
+}
+.map-room .field-card {
+  position: relative;
+  display: grid;
+  grid-template-rows: auto auto 1fr auto;
+  align-content: start;
+  min-width: 0;
+  background: #191d22;
+  padding: 9px;
+  text-align: left;
+  border: 1px solid #ffffff20;
+  gap: 6px;
+}
+.map-room .field-card:hover,
+.map-room .field-card[aria-pressed="true"] {
+  border-color: var(--map-tone);
+}
+.map-room .field-card[aria-pressed="true"] {
+  box-shadow: inset 0 2px var(--map-tone);
+  background: #20252a;
+}
+.field-preview {
+  display: grid;
+  place-items: center;
+  overflow: hidden;
+  height: 86px;
+  background: #101419;
+}
+.field-preview svg {
+  width: 100%;
+  height: 86px;
+  display: block;
+}
+.field-card-caption {
+  display: flex;
+  justify-content: space-between;
+  gap: 4px;
+  color: #b9b9be;
+  font-size: 10px;
+  font-variant-numeric: tabular-nums;
+}
+.field-updated {
+  color: #f7d58d;
+}
+.map-room .field-card b {
+  margin: 0;
+  color: #f5f2e7;
+}
+.map-room .field-card > small {
+  margin: 0;
+  color: #c0c2c7;
+  font-size: 11px;
+  line-height: 1.23;
+}
+@media (max-width: 680px) {
+  .map-room-top {
+    align-items: start;
+    flex-direction: column;
+  }
+  .map-inspection {
+    grid-template-columns: 1fr;
+  }
+  .map-inspection-image {
+    min-height: 179px;
+  }
+  .map-room-grid {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+  .field-card-caption {
+    flex-wrap: wrap;
+  }
+}

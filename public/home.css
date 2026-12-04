@@ -1,0 +1,301 @@
+/* Front page only. The visual is a capture from the game's Matrix level. */
+#overlay:has(.landing) {
+  background: #101216;
+}
+body:has(.landing) #fpsLabel {
+  visibility: hidden;
+}
+#menu:has(.landing) {
+  max-width: 1640px;
+}
+#menu:has(.landing) .menuhead {
+  min-height: 64px;
+}
+#menu:has(.landing) .homeNav {
+  border-bottom: 0;
+}
+#menu:has(.landing) .headright > span {
+  display: none;
+}
+.landing {
+  --landing-gold: #ffcf6a;
+  --landing-ink: #101216;
+  --landing-paper: #f6f2e7;
+  --landing-border: #ffffff24;
+  margin: clamp(13px, 2.4vh, 30px) 0 28px;
+  color: var(--landing-paper);
+}
+.landing-stage {
+  position: relative;
+  display: grid;
+  align-items: center;
+  min-height: clamp(430px, 63vh, 660px);
+  overflow: hidden;
+  isolation: isolate;
+  border: 1px solid var(--landing-border);
+  background: #15171c;
+}
+.landing-scene {
+  position: absolute;
+  inset: 0;
+  z-index: -1;
+  margin: 0;
+}
+.landing-scene img {
+  width: 100%;
+  height: 100%;
+  display: block;
+  object-fit: cover;
+  object-position: 70% 66%;
+  filter: saturate(0.88) brightness(0.93);
+}
+.landing-scene::after {
+  position: absolute;
+  inset: 0;
+  content: "";
+  background:
+    linear-gradient(
+      90deg,
+      #101216 4%,
+      #101216ed 24%,
+      #101216c7 38%,
+      #1012163b 65%,
+      #10121607 100%
+    ),
+    linear-gradient(0deg, #101216b8 0%, transparent 34%);
+}
+.landing-copy {
+  position: relative;
+  padding: clamp(24px, 5vw, 81px);
+  max-width: 830px;
+}
+.landing-kicker,
+.landing-scene figcaption {
+  font-size: 11px;
+  font-weight: 700;
+  letter-spacing: 0.16em;
+}
+.landing-kicker {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  color: var(--landing-gold);
+  margin: 0 0 22px;
+}
+.landing-kicker::before {
+  content: "";
+  width: 21px;
+  height: 2px;
+  background: var(--landing-gold);
+  margin-right: 3px;
+}
+.landing-kicker span {
+  color: #fcf4dd68;
+}
+.landing h1 {
+  font-family: "Segoe UI", Arial, sans-serif;
+  font-size: clamp(62px, 8.35vw, 135px);
+  font-weight: 850;
+  letter-spacing: -0.088em;
+  line-height: 0.83;
+  margin: 0;
+  color: var(--landing-paper);
+}
+.landing h1 span {
+  color: var(--landing-gold);
+}
+.landing-deck {
+  max-width: 355px;
+  line-height: 1.55;
+  font-size: clamp(14px, 1.3vw, 17px);
+  color: #e5e3dd;
+  margin: 25px 0;
+}
+.landing-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 10px;
+}
+.landing-actions button {
+  display: inline-flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 18px;
+  min-height: 49px;
+  padding: 10px 15px;
+}
+.landing-actions svg,
+.landing-rail svg {
+  width: 20px;
+  height: 20px;
+  flex: none;
+}
+.landing-actions .landing-primary {
+  background: var(--landing-gold);
+  border-color: var(--landing-gold);
+  color: #171717;
+}
+.landing-actions .landing-primary:hover {
+  background: #ffe5a7;
+  border-color: #ffe5a7;
+}
+.landing-actions .landing-secondary {
+  background: #121419cc;
+  border-color: #ffffff68;
+  color: var(--landing-paper);
+}
+.landing-actions .landing-secondary:hover {
+  background: #2b3038;
+  border-color: #fff9;
+}
+.landing-scene figcaption {
+  display: flex;
+  align-items: center;
+  gap: 11px;
+  position: absolute;
+  right: 24px;
+  bottom: 22px;
+  z-index: 1;
+  background: #101216df;
+  padding: 11px 15px;
+  border-left: 2px solid var(--landing-gold);
+  color: #dddad2;
+}
+.landing-scene figcaption strong {
+  display: block;
+  color: white;
+  font-size: 19px;
+  letter-spacing: -0.02em;
+  margin-top: 3px;
+}
+.landing-pin {
+  width: 12px;
+  height: 12px;
+  border: 1px solid var(--landing-gold);
+  transform: rotate(45deg);
+  display: block;
+}
+.landing-corner {
+  height: 20px;
+  width: 20px;
+  position: absolute;
+  right: -1px;
+  top: -1px;
+  border-top: 2px solid var(--landing-gold);
+  border-right: 2px solid var(--landing-gold);
+}
+.landing-rail {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  border: 1px solid var(--landing-border);
+  border-top: 0;
+  background: #171a1f;
+}
+.landing-rail button {
+  display: flex;
+  align-items: center;
+  gap: 13px;
+  border: 0;
+  border-right: 1px solid var(--landing-border);
+  min-width: 0;
+  background: transparent;
+  padding: 16px clamp(12px, 2.6vw, 36px);
+  text-align: left;
+}
+.landing-rail button:last-child {
+  border-right: 0;
+}
+.landing-rail button:hover {
+  background: #22262c;
+}
+.landing-rail button strong {
+  color: var(--landing-gold);
+  font-size: clamp(26px, 3vw, 42px);
+  font-weight: 780;
+  letter-spacing: -0.06em;
+  font-variant-numeric: tabular-nums;
+}
+.landing-rail button span {
+  font-size: 14px;
+  min-width: 0;
+}
+.landing-rail button small {
+  display: block;
+  margin-top: 3px;
+  color: #b8bac0;
+  font-size: 11px;
+  font-weight: 500;
+  line-height: 1.3;
+}
+.landing-rail button svg {
+  margin-left: auto;
+  color: #b8bac0;
+}
+.landing button:focus-visible {
+  outline: 2px solid #fff;
+  outline-offset: -3px;
+}
+@media (max-width: 760px) {
+  #menu:has(.landing) .homeNav {
+    margin-bottom: 3px;
+  }
+  .landing-stage {
+    min-height: 480px;
+    align-items: end;
+  }
+  .landing-scene img {
+    object-position: 68% 47%;
+  }
+  .landing-scene::after {
+    background: linear-gradient(0deg, #101216 9%, #101216e8 33%, #10121618 81%);
+  }
+  .landing-scene figcaption {
+    right: 12px;
+    top: 12px;
+    bottom: auto;
+    padding: 7px 10px;
+  }
+  .landing-scene figcaption strong {
+    font-size: 16px;
+  }
+  .landing-copy {
+    padding: 105px 22px 24px;
+  }
+  .landing h1 {
+    font-size: clamp(54px, 12.7vw, 85px);
+  }
+  .landing-kicker {
+    margin-bottom: 15px;
+  }
+  .landing-deck {
+    margin: 17px 0 20px;
+  }
+  .landing-rail {
+    grid-template-columns: 1fr;
+  }
+  .landing-rail button {
+    border-right: 0;
+    border-bottom: 1px solid var(--landing-border);
+    padding: 11px 15px;
+  }
+  .landing-rail button:last-child {
+    border-bottom: 0;
+  }
+  .landing-rail button strong {
+    width: 52px;
+  }
+}
+@media (max-width: 520px) {
+  #menu:has(.landing) .homeNav {
+    flex-wrap: wrap;
+    overflow: visible;
+    gap: 0 11px;
+  }
+  #menu:has(.landing) .homeNav button {
+    padding: 8px 0;
+    font-size: 12px;
+  }
+  #menu:has(.landing) .landing {
+    margin-top: 12px;
+  }
+}
