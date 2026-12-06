@@ -37,3 +37,51 @@
 @media(max-width:450px){.ns-map-picker>summary{gap:8px}.ns-map-grid{grid-template-columns:repeat(2,minmax(0,1fr))}.ns-online-nav button{flex-basis:40%}}
 
 .ns-map-field{width:100%;min-width:0}
+
+/* From name, to matchmaking hub, to confirmed room. */
+.ns-online [hidden]{display:none!important}
+.ns-online .ns-online-error:empty{display:none}
+.ns-online .ns-online-error:not(:empty){border-radius:8px;background:#3d2421;border:1px solid #bc785765;padding:10px 12px}
+.ns-online-title{margin-bottom:16px}
+.ns-online-title b:empty{display:none}
+.ns-online-nav .ns-nav-end{flex:0 1 auto;margin-left:auto}
+.ns-online-nav{margin-bottom:16px}
+.ns-online-card{box-sizing:border-box;min-width:0;padding:clamp(14px,2.4vw,25px);background:linear-gradient(150deg,#1d2730,#13191f);border:1px solid #ffffff24;border-radius:14px}
+.ns-online-card h2{color:#f6eee2;font-size:clamp(19px,2.65vw,27px);line-height:1.15;margin:6px 0 8px;overflow-wrap:anywhere}
+.ns-online-card p,.ns-online-card small{color:#bfc7cf;line-height:1.48}
+.ns-name-gate{width:min(100%,470px);margin:clamp(14px,4vw,42px) auto 0;display:grid;gap:14px}
+.ns-name-gate h2,.ns-name-gate p{margin:0}
+.ns-name-gate h2{font-size:clamp(25px,4vw,36px)}
+.ns-name-gate input{width:100%;box-sizing:border-box}
+.ns-name-actions{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,130px),1fr));gap:10px}
+.ns-name-actions button,.ns-room-actions form>button{min-height:44px}
+.ns-online-hub,.ns-lobby-layout{display:grid;grid-template-columns:minmax(0,1.3fr) minmax(0,1fr);gap:14px;align-items:start}
+.ns-lobby-layout{margin-top:14px;grid-template-columns:minmax(0,1fr) minmax(0,1fr)}
+.ns-lobby-layout:has(.ns-lobby-members:only-child){grid-template-columns:minmax(0,1fr)}
+.ns-public-rooms{min-height:210px}
+.ns-online-empty{padding:16px;background:#0d141a77;border:1px dashed #ffffff28;border-radius:9px}
+.ns-room-actions form{justify-items:stretch}
+.ns-room-list{margin-bottom:0}
+.ns-room-list li{padding:12px 8px}
+.ns-room-list li button{flex-shrink:0}
+.ns-room-list li div,.ns-lobby-members li div{min-width:0;overflow-wrap:anywhere}
+.ns-create-box{padding:0}
+.ns-create-box>summary{display:flex;align-items:center;justify-content:space-between;gap:12px;min-height:52px;padding:12px 16px;cursor:pointer;list-style:none}
+.ns-create-box>summary::-webkit-details-marker{display:none}
+.ns-create-box>summary strong{display:block;color:#f6eee2;font-size:19px}
+.ns-create-box>summary i{font-style:normal;font-size:22px;color:var(--ns-gold)}
+.ns-create-box[open]>summary i{transform:rotate(180deg)}
+.ns-create-box form{border:0;border-top:1px solid #ffffff24;border-radius:0 0 14px 14px}
+.ns-create-box .ns-online-fields{grid-template-columns:repeat(auto-fit,minmax(min(100%,130px),1fr))}
+.ns-lobby-overview h2{font-size:clamp(23px,3.8vw,40px)}
+.ns-lobby-overview .ns-online-controls{justify-content:flex-start;border-top:1px solid #ffffff20;margin-top:14px;padding-top:14px}
+.ns-lobby-overview .ns-leave-lobby{margin-left:auto}
+.ns-lobby-options .ns-map-picker{margin-top:12px}
+.ns-lobby-members ul{margin-bottom:0}
+.ns-lobby-chat [data-net-chat]{max-height:180px;overflow:auto;overflow-wrap:anywhere}
+.ns-lobby-chat [data-net-chat]:empty{display:none}
+.ns-lobby-chat .ns-inline input{flex:1}
+[data-net-room-code-text]{margin-left:5px;color:var(--ns-gold);font-variant-numeric:tabular-nums}
+.ns-online :is(button,input,summary,select):focus-visible{outline:2px solid #f4d293;outline-offset:2px}
+@media (max-width:760px){.ns-online-hub,.ns-lobby-layout{grid-template-columns:minmax(0,1fr)}.ns-public-rooms{min-height:auto}}
+@media (max-width:480px){.ns-online-nav button{flex-basis:auto}.ns-lobby-overview .ns-leave-lobby{margin-left:0}.ns-lobby-overview .ns-online-controls button{flex:1 1 124px}.ns-room-list li{padding-inline:0}}

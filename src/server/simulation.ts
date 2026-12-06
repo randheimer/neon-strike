@@ -15,7 +15,7 @@ type SimEntity=NetEntity & {
   cool:number; dash:number; dashTime:number; activeBuild:number; rotation:number; pickaxe:boolean;
   heal:number; rapid:number; insta:number; double:number; respawn:number; aimSpread:number;
   behavior:number; target:number; goalX:number; goalZ:number; jumpAt:number; botType:number;
-  maxHp:number; generation:number; botSeed:number;
+  maxHp:number; generation:number; botSeed:number; lastArenaSpawn?:[number,number];
 };
 interface Solid { id:number; x:number; z:number; w:number; d:number; h:number; base:number; mat?:string; slope?:number; axis?:string; hp:number; build?:NetBuild; owner?:number; placed?:number }
 interface Loot extends NetLoot { type?:'ammo'|'health'|'armor'|'rapid'|'insta'|'double'; expires?:number }
@@ -101,6 +101,7 @@ export class Simulation {
   private projectilePool:Projectile[]=[];
   private activeProjectiles:Projectile[]=[];
   private history:Trace[]=[];
+  private arenaSpawnCandidates:[number,number][]=[];
   constructor(settings:MatchSettings) {
     this.settings={...settings,tickRate:clamp(finite(settings.tickRate,30),10,120)};
     this.mapIndex=maps[settings.map]?.royale||settings.mode==='royale'?maps.findIndex(m=>m.royale):clamp(Math.trunc(finite(settings.map)),0,maps.length-1);
@@ -113,6 +114,14 @@ export class Simulation {
     for(const [i,b] of geo.ramps.entries())this.addSolid({...b,id:-1-i,hp:Infinity});
     for(const [i,b] of geo.extra.entries())this.addSolid({...b,id:-4000-i,hp:Infinity});
     if(this.royale)this.seedCaches();
+    else if(this.settings.humansOnly){
+      // A geometry-checked grid covers the whole arena, not just its default entry lane.
+      const extent=this.half-3;
+      for(let z=0;z<13;z++)for(let x=0;x<13;x++){
+        const px=extent*(x/6-1),pz=extent*(z/6-1);
+        if(!this.blocked(px,pz,0))this.arenaSpawnCandidates.push([px,pz]);
+      }
+    }
   }
   private random(){let x=this.seed;x^=x<<13;x^=x>>>17;x^=x<<5;this.seed=x>>>0;return this.seed/4294967296}
   private range(lo:number,hi:number){return lo+(hi-lo)*this.random()}
@@ -149,8 +158,46 @@ export class Simulation {
       ?? findArenaSpawn(anchor,this.half,(x,z)=>clear(x,z)&&gap(x,z,1,1),seed)
       ?? findArenaSpawn(anchor,this.half,clear) ?? original;
   }
+  private onlineArenaSpawn(e:SimEntity):[number,number]|undefined {
+    const living=[...this.entities.values()].filter(p=>p.id!==e.id&&p.phase==='ground');
+    const previous=e.lastArenaSpawn;
+    const minGap=2*RADIUS+.05;
+    const distance=(x:number,z:number,px:number,pz:number)=>(x-px)**2+(z-pz)**2;
+    const alternate=(x:number,z:number)=>!previous||distance(x,z,previous[0],previous[1])>=16;
+    const available=(x:number,z:number)=>!this.blocked(x,z,0)&&
+      living.every(p=>distance(x,z,p.x,p.z)>minGap**2);
+    const candidates=this.arenaSpawnCandidates.flatMap(point=>{
+      const [x,z]=point;
+      if(!available(x,z))return [];
+      let nearest=Infinity,enemy=Infinity;
+      for(const p of living){
+        const d=distance(x,z,p.x,p.z);
+        nearest=Math.min(nearest,d);
+        if(this.hostile(e,p))enemy=Math.min(enemy,d);
+      }
+      return [{point,score:Number.isFinite(enemy)?enemy:nearest}];
+    });
+    if(candidates.length){
+      const varied=candidates.filter(({point:[x,z]})=>alternate(x,z));
+      const pool=varied.length?varied:candidates;
+      if(!living.length)return pool[Math.floor(this.random()*pool.length)].point;
+      pool.sort((a,b)=>b.score-a.score);
+      // Randomize among strong candidates instead of repeatedly using the single farthest corner.
+      const best=pool[0].score;
+      const shortlist=pool.slice(0,8).filter(p=>p.score>=best*.7);
+      return shortlist[Math.floor(this.random()*shortlist.length)].point;
+    }
+    const anchor=maps[this.mapIndex].spawn;
+    return findArenaSpawn(anchor,this.half,(x,z)=>available(x,z)&&alternate(x,z))
+      ?? findArenaSpawn(anchor,this.half,available);
+  }
   private resetPlayer(e:SimEntity,id:number) {
-    const [x,z]=this.royale?[0,0]:this.spawnPoint(id%13,e.bot);
+    const onlineArena=!this.royale&&this.settings.humansOnly&&!e.bot;
+    const point=this.royale?[0,0]:onlineArena?this.onlineArenaSpawn(e):this.spawnPoint(id%13,e.bot);
+    // If even the denser fallback has no room, wait rather than overlap a player or wall.
+    if(!point){e.phase='dead';e.hp=0;e.respawn=.25;return}
+    const [x,z]=point;
+    if(onlineArena)e.lastArenaSpawn=[x,z];
     e.x=x;e.z=z;e.y=this.base(x,z)+EYE;e.vy=0;e.phase=this.royale?'bus':'ground';e.generation++;
     if(this.royale){e.x=this.busX;e.z=battleBus.z;e.y=battleBus.y+EYE;e.pitch=-.31}
     e.hp=e.maxHp;e.armor=this.royale?25:e.bot?0:50;e.cool=0;e.reload=0;e.dash=0;e.dashTime=0;e.respawn=0;e.aimSpread=0;e.pickaxe=false;e.activeBuild=0;e.rotation=0;e.pending=0;
@@ -693,7 +740,10 @@ export class Simulation {
     for(const e of this.entities.values()){
       if(e.phase==='dead'){
         e.respawn-=dt;
-        if(!this.royale&&!e.bot&&e.respawn<=0)this.resetPlayer(e,e.id);
+        if(!this.royale&&!e.bot&&e.respawn<=0){
+          this.resetPlayer(e,e.id);
+          if(this.settings.humansOnly&&e.hp>0)this.agents.add(e,e.x,e.x,e.z,e.z);
+        }
         continue;
       }
       const x=e.x,z=e.z,phase=e.phase;

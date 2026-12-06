@@ -46,7 +46,7 @@ import {
 } from "../shared/catalog";
 import { gameKey, mountKeys } from "./keys";
 import { Online } from "./online";
-import { PoseBuffer, SnapshotClock } from "./online-motion";
+import { LocalMotionHistory, PoseBuffer, SnapshotClock, stepLocalMotion } from "./online-motion";
 import { landing } from "./home";
 import { mapGallery } from "./map-gallery";
 import { findArenaSpawn } from "../shared/arena-revision";
@@ -6077,6 +6077,7 @@ struct SkyOut{@builtin(position) pos:vec4<f32>,@location(0) uv:vec2<f32>};
   }
 
   const online = new Online();
+  const motionDebug = new URLSearchParams(location.search).get("motion-debug") === "1";
   const NET_KEYS = {
     Forward: 1,
     Back: 2,
@@ -6110,7 +6111,10 @@ struct SkyOut{@builtin(position) pos:vec4<f32>,@location(0) uv:vec2<f32>};
     netScoreOpen = false,
     netSpectate = 0,
     netPeers = new Map(),
-    netHistory: LegacyValue[] = [],
+    netHistory = new LocalMotionHistory(),
+    netMotionActions = 0,
+    netMotionAck = 0,
+    netSnapshotAt = -Infinity,
     netStatic: LegacyValue[] = [],
     netRamps: LegacyValue[] = [],
     netExtra: LegacyValue[] = [],
@@ -6232,7 +6236,9 @@ struct SkyOut{@builtin(position) pos:vec4<f32>,@location(0) uv:vec2<f32>};
   online.onMatch = () => {
     netSeq = 0;
     netFrameTick = -1;
-    netHistory = [];
+    netHistory.clear();
+    netMotionActions = netMotionAck = 0;
+    netSnapshotAt = -Infinity;
     netTimer = 0;
   };
   online.onChat = onlineChatLines;
@@ -6267,7 +6273,9 @@ struct SkyOut{@builtin(position) pos:vec4<f32>,@location(0) uv:vec2<f32>};
     netLookSeed = false;
     netLastHealth = 100;
     netPeers.clear();
-    netHistory = [];
+    netHistory.clear();
+    netMotionActions = netMotionAck = 0;
+    netSnapshotAt = -Infinity;
     netChatOpen = netScoreOpen = false;
     netRotation = 0;
     netLastPhase = "";
@@ -6401,7 +6409,7 @@ struct SkyOut{@builtin(position) pos:vec4<f32>,@location(0) uv:vec2<f32>};
       (br ? (terrain(p.x, p.z) < 1 ? 1.25 : 2.7) : 1);
     const n = Math.hypot(f, r) || 1,
       a = f || r ? f : p.dashTime > 0 ? 1 : 0;
-    move(
+    if (a || r) move(
       p,
       ((Math.sin(input.yaw) * a + Math.cos(input.yaw) * r) * v * dt) / n,
       ((-Math.cos(input.yaw) * a + Math.sin(input.yaw) * r) * v * dt) / n,
@@ -6418,7 +6426,9 @@ struct SkyOut{@builtin(position) pos:vec4<f32>,@location(0) uv:vec2<f32>};
   function receiveOnline(s: LegacyValue) {
     if (!online.joinedGame || s.tick === netFrameTick) return;
     netFrameTick = s.tick;
-    netClock.push(s.tick, performance.now(), online.tickRate);
+    netSnapshotAt = performance.now();
+    netMotionAck = s.ack;
+    netClock.push(s.tick, netSnapshotAt, online.tickRate);
     const p = player,
       me = s.entities.find((e: LegacyValue) => e.id === online.id),
       oldPhase = netLastPhase;
@@ -6469,7 +6479,7 @@ struct SkyOut{@builtin(position) pos:vec4<f32>,@location(0) uv:vec2<f32>};
         p.reserve[p.weapon] = me.reserve;
         p.reload = me.reload ?? 0;
       }
-      netHistory = netHistory.filter((f) => f.frame.seq > s.ack);
+      netHistory.acknowledge(s.ack);
       if (me.phase !== "dead") {
         if (!netLookSeed || oldPhase === "dead") {
           p.yaw = me.yaw;
@@ -6483,12 +6493,9 @@ struct SkyOut{@builtin(position) pos:vec4<f32>,@location(0) uv:vec2<f32>};
         p.vy = me.vy ?? 0;
         if (br) br.phase = me.phase;
         if (netPositioned && oldPhase === me.phase && me.phase === "ground") {
-          for (const entry of netHistory)
-            predictedMotion(
-              entry.frame,
-              entry.dt,
-              !!(entry.frame.buttons & 16384),
-            );
+          // Rewind the visual pose only; the server still owns gameplay.
+          p.dashTime = netHistory.replayStartDash(p.dashTime);
+          netHistory.replay((frame, dt, dash) => stepLocalMotion(frame, dt, dash, predictedMotion));
           const dx = p.x - prior[0],
             dy = p.y - prior[1],
             dz = p.z - prior[2];
@@ -6501,8 +6508,15 @@ struct SkyOut{@builtin(position) pos:vec4<f32>,@location(0) uv:vec2<f32>};
             };
             if (Math.hypot(netEyeFix.x, netEyeFix.y, netEyeFix.z) >= 1.6) netEyeFix = null;
           } else netEyeFix = null;
-        } else netEyeFix = null;
+        } else {
+          netEyeFix = null;
+          netHistory.clear();
+          p.dashTime = 0;
+        }
         netPositioned = true;
+      } else {
+        netHistory.clear();
+        netEyeFix = null;
       }
     }
     if (br) {
@@ -6693,43 +6707,48 @@ struct SkyOut{@builtin(position) pos:vec4<f32>,@location(0) uv:vec2<f32>};
     damageEvents = damageEvents.filter((e) => (e.t -= dt) > 0);
     traces = traces.filter((e) => (e.t -= dt) > 0);
     feed = feed.filter((e) => (e.t -= dt) > 0);
-    const dtInput = 1 / 30;
+    const dtInput = 1 / online.tickRate;
     netTimer += dt;
+    let buttons = 0;
+    if (active && !dead) {
+      buttons = netActions;
+      if (held("KeyW", "ArrowUp")) buttons |= 1;
+      if (held("KeyS", "ArrowDown")) buttons |= 2;
+      if (held("KeyA", "ArrowLeft")) buttons |= 4;
+      if (held("KeyD", "ArrowRight")) buttons |= 8;
+      if (netFireTap || (fire && (weapons[p.weapon].auto || br?.build || br?.pickaxe))) buttons |= 32;
+      if (held("ShiftLeft", "ShiftRight")) buttons |= 128;
+      if (aim) buttons |= 256;
+    }
+    const input = {
+      seq: netSeq + 1,
+      buttons,
+      yaw: Math.atan2(Math.sin(p.yaw), Math.cos(p.yaw)),
+      pitch: p.pitch,
+      weapon: active ? netWeapon : -1,
+      build: active ? netBuild : -1,
+      tick: Math.max(0, netFrameTick),
+    };
+    // Predict every animation frame, even when no packet is due. Samples are
+    // associated with the next outgoing input so an ACK can retire them.
+    if (netPositioned && !dead && netLastPhase === "ground" && online.connected &&
+        now - netSnapshotAt < 1000 && dt > 0) {
+      const edges = buttons & (16 | 16384) & ~netMotionActions;
+      netMotionActions |= edges;
+      const dash = !!(edges & 16384) && p.dash <= 0;
+      if (dash) p.dash = 2.4;
+      const motion = { buttons: (buttons & ~16) | (edges & 16), yaw: input.yaw };
+      const span = Math.min(dt, 0.1);
+      netHistory.append(input.seq, motion, span, dash, p.dashTime);
+      stepLocalMotion(motion, span, dash, predictedMotion);
+    } else {
+      p.moving = p.sprint = false;
+    }
     if (netTimer >= dtInput) {
       netTimer %= dtInput;
-      let buttons = 0;
-      if (active && !dead) {
-        buttons = netActions;
-        if (held("KeyW", "ArrowUp")) buttons |= 1;
-        if (held("KeyS", "ArrowDown")) buttons |= 2;
-        if (held("KeyA", "ArrowLeft")) buttons |= 4;
-        if (held("KeyD", "ArrowRight")) buttons |= 8;
-        if (
-          netFireTap ||
-          (fire && (weapons[p.weapon].auto || br?.build || br?.pickaxe))
-        )
-          buttons |= 32;
-        if (held("ShiftLeft", "ShiftRight")) buttons |= 128;
-        if (aim) buttons |= 256;
-      }
-      const input = {
-        seq: ++netSeq,
-        buttons,
-        yaw: Math.atan2(Math.sin(p.yaw), Math.cos(p.yaw)),
-        pitch: p.pitch,
-        weapon: active ? netWeapon : -1,
-        build: active ? netBuild : -1,
-        tick: Math.max(0, netFrameTick),
-      };
       if (online.input(input)) {
-        if (netPositioned && !dead) {
-          netHistory.push({ frame: input, dt: dtInput });
-          if (netHistory.length > 120) netHistory.shift();
-          const dash = !!(buttons & 16384) && p.dash <= 0;
-          if (dash) p.dash = 2.4;
-          predictedMotion(input, dtInput, dash);
-        }
-        netActions = 0;
+        netSeq = input.seq;
+        netActions = netMotionActions = 0;
         netFireTap = false;
         netWeapon = netBuild = -1;
       }
@@ -6778,6 +6797,12 @@ struct SkyOut{@builtin(position) pos:vec4<f32>,@location(0) uv:vec2<f32>};
       netEyeFix.x *= ease;
       netEyeFix.y *= ease;
       netEyeFix.z *= ease;
+    }
+    if (motionDebug && netPositioned) {
+      $("onlineInfo").dataset.motion = JSON.stringify({
+        x: p.x + (netEyeFix?.x ?? 0), z: p.z + (netEyeFix?.z ?? 0),
+        ack: netMotionAck, seq: netSeq, frameMs: netFrametime, active, phase: netLastPhase,
+      });
     }
     p.walk += p.moving ? dt * (p.sprint ? 15 : 10) : 0;
     p.bob +=

@@ -66,3 +66,41 @@ export class PoseBuffer {
     out.yaw = a.yaw + Math.atan2(Math.sin(delta), Math.cos(delta)) * alpha;
   }
 }
+
+type MotionInput = { buttons: number; yaw: number };
+type MotionStep = (input: MotionInput, dt: number, dash: boolean) => void;
+
+export function stepLocalMotion(input: MotionInput, dt: number, dash: boolean, step: MotionStep): void {
+  if (dt <= 0) return;
+  const count = Math.ceil(dt * 30);
+  const continuation = input.buttons & 16 ? { ...input, buttons: input.buttons & ~16 } : input;
+  for (let i = 0; i < count; i++) step(i === 0 ? input : continuation, dt / count, i === 0 && dash);
+}
+
+type MotionSample = { seq: number; input: MotionInput; dt: number; dash: boolean; dashBefore: number };
+
+/** Render samples can outnumber outgoing inputs; an ACK retires all its samples. */
+export class LocalMotionHistory {
+  private entries: MotionSample[] = [];
+
+  append(seq: number, input: MotionInput, dt: number, dash: boolean, dashBefore: number): void {
+    this.entries.push({ seq, input, dt, dash, dashBefore });
+    if (this.entries.length > 512) this.entries.shift();
+  }
+
+  acknowledge(seq: number): void {
+    let count = 0;
+    while (count < this.entries.length && this.entries[count]!.seq <= seq) count++;
+    if (count) this.entries.splice(0, count);
+  }
+
+  replayStartDash(fallback: number): number {
+    return this.entries[0]?.dashBefore ?? fallback;
+  }
+
+  replay(step: MotionStep): void {
+    for (const { input, dt, dash } of this.entries) step(input, dt, dash);
+  }
+
+  clear(): void { this.entries.length = 0; }
+}

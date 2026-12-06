@@ -109,6 +109,7 @@ def connect(page, url, name):
     page.locator("[data-home='online']").first.click(timeout=20000)
     form = page.locator("[data-net-connect]")
     expect(form).to_be_visible()
+    expect(page.locator("[data-net-rooms],[data-net-join],[data-net-create],[data-net-page='stats']")).to_have_count(0)
     expect(form.locator("input[name='address']")).to_have_count(0)
     expect(form.locator("input[name='password']")).not_to_be_visible()
     form.locator("input[name='name']").fill(name)
@@ -120,10 +121,12 @@ def connect(page, url, name):
     page.reload(wait_until="domcontentloaded")
     page.locator("[data-home='online']").first.click(timeout=20000)
     expect(form.locator("input[name='name']")).to_have_value(name)
+    expect(page.locator("[data-net-rooms],[data-net-join],[data-net-create]")).to_have_count(0)
     with page.expect_websocket(predicate=lambda socket: socket.url == endpoint):
         form.locator("button[type='submit'],input[type='submit'],button:not([type])").last.click()
     expect(page.locator("[data-net-status]")).to_contain_text(name)
-    page.locator("[data-net-page='lobby']").first.click(timeout=12000)
+    expect(page.locator("[data-net-rooms]")).to_be_visible()
+    expect(page.locator("[data-net-join]")).to_be_visible()
 
 
 def online(browser, url, output):
@@ -141,7 +144,24 @@ def online(browser, url, output):
         page.on("pageerror", lambda error: errors.append(str(error)))
         page.on("websocket", lambda socket, page=page: watch(page, socket))
     connect(a, url, "Test Alpha")
-    connect(b, url, "Test Bravo")
+    b.add_init_script("""(() => {
+      const send = WebSocket.prototype.send;
+      const test = window.neonMotionTest = { delay: 0, firstForwardQueued: 0, firstForwardSent: 0 };
+      WebSocket.prototype.send = function(data) {
+        if (!test.delay || !(data instanceof ArrayBuffer || ArrayBuffer.isView(data))) return send.call(this, data);
+        const bytes = data instanceof ArrayBuffer ? new Uint8Array(data) : new Uint8Array(data.buffer, data.byteOffset, data.byteLength);
+        if (bytes.length !== 22 || bytes[0] !== 0x11) return send.call(this, data);
+        const forward = !!(bytes[6] & 1);
+        if (forward && !test.firstForwardQueued) test.firstForwardQueued = performance.now();
+        setTimeout(() => {
+          if (this.readyState !== WebSocket.OPEN) return;
+          if (forward && !test.firstForwardSent) test.firstForwardSent = performance.now();
+          send.call(this, data);
+        }, test.delay);
+      };
+    })()""")
+    connect(b, url + ("&" if "?" in url else "?") + "motion-debug=1", "Test Bravo")
+    a.locator("[data-net-open-create]").click()
     create_form = a.locator("[data-net-create]")
     expect(create_form).to_be_visible()
     picker = create_form.locator("[data-map-picker='create']")
@@ -165,8 +185,7 @@ def online(browser, url, output):
     host_picker.locator("summary").click()
     host_picker.locator("[data-lobby-map]").filter(has_text="Sector 09").first.click()
     expect(host_picker.locator("summary")).to_contain_text("Sector 09")
-    browser_link = b.locator("[data-net-page='rooms']").first
-    browser_link.click()
+    b.locator("[data-net-act='refresh']").click()
     b.locator("[data-net-rooms] [data-room-code]").first.click(timeout=12000)
     expect(lobby).to_contain_text("Test Bravo")
     lobby_chat = a.locator("[data-net-chat-form]")
@@ -217,6 +236,34 @@ def online(browser, url, output):
                for frame in sent_by_page[b]), "No Forward input frame sent by Chromium"
     assert all(any(isinstance(frame, bytes) and frame[0] == 0x12 for frame in received_by_page[page])
                for page in [a, b]), "No binary snapshot received by Chromium"
+    b.wait_for_function("""() => {
+      const d = JSON.parse(document.querySelector('#onlineInfo').dataset.motion || '{}');
+      return d.active && d.phase === 'ground' && window.neonMotionTest;
+    }""")
+    b.wait_for_timeout(350)
+    b.evaluate("""() => {
+      const test = window.neonMotionTest;
+      test.before = JSON.parse(document.querySelector('#onlineInfo').dataset.motion);
+      test.delay = 650;
+    }""")
+    b.keyboard.down("w")
+    b.wait_for_function("""() => {
+      const test = window.neonMotionTest;
+      const m = JSON.parse(document.querySelector('#onlineInfo').dataset.motion);
+      if (!test.firstForwardSent && Math.hypot(m.x-test.before.x,m.z-test.before.z) > .075) {
+        test.firstLocalMove = performance.now();
+        return true;
+      }
+      return false;
+    }""", timeout=2500)
+    b.keyboard.up("w")
+    b.wait_for_function("() => window.neonMotionTest.firstForwardSent > 0", timeout=2500)
+    timings = b.evaluate("""() => {
+      const t = window.neonMotionTest;
+      return {localBeforeWireMs: Math.round(t.firstForwardSent - t.firstLocalMove), queuedToWireMs: Math.round(t.firstForwardSent - t.firstForwardQueued)};
+    }""")
+    assert timings["localBeforeWireMs"] > 0, timings
+    print(f"Online movement under artificial delay: {timings}")
     b.keyboard.press("o")
     expect(b.locator("#onlineScore")).to_contain_text("Test Alpha", timeout=12000)
     assert not errors, errors
