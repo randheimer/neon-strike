@@ -79,6 +79,44 @@ export class Online {
   private mapDefault = 0;
   private modeDefault = 'timed';
   private enter?: () => void;
+  private screen?: OnlinePage;
+  private roomsState: 'loading'|'ready'|'error' = 'loading';
+  private roomsTimer?: ReturnType<typeof setTimeout>;
+  private roomRequest?: 'create'|'join'|'leave';
+  private roomTimer?: ReturnType<typeof setTimeout>;
+
+  private screenFor(page: OnlinePage): OnlinePage {
+    if (!this.connected) return 'network';
+    return page==='stats' ? page : this.room ? 'lobby' : 'rooms';
+  }
+
+  private clearRoomRequest() {
+    this.roomRequest=undefined;
+    if(this.roomTimer) clearTimeout(this.roomTimer);
+  }
+
+  private requestRoom(kind: 'create'|'join'|'leave', data: Record<string, unknown>) {
+    if(this.roomRequest) return;
+    if(!this.connected || !this.send(data)){this.error('Keine Verbindung. Bitte erneut versuchen.');return;}
+    this.roomRequest=kind;
+    this.lastError='';
+    this.roomTimer=setTimeout(()=>{
+      this.clearRoomRequest();
+      this.error('Keine Antwort von der Lobby. Bitte erneut versuchen.');
+    },6000);
+    this.changed();
+  }
+
+  private requestRooms() {
+    if(this.roomsTimer) clearTimeout(this.roomsTimer);
+    this.roomsState='loading';
+    if(!this.connected || !this.send({type:'list'})){this.roomsState='error';this.changed();return;}
+    this.roomsTimer=setTimeout(()=>{
+      this.roomsState='error';
+      this.changed();
+    },6000);
+    this.changed();
+  }
 
   get connected() { return this.state === 'online'; }
   get lateRate() { return this.attempted ? Math.round((this.missed / this.attempted)*100) : 0; }
@@ -92,7 +130,6 @@ export class Online {
     this.endpoint = url.href; this.name = name; this.password = password;
     this.token=storage('ns-online-profile-'+name)||undefined;
     this.lastError = ''; this.retries = 0;
-    storage('ns-online-name', name);
     this.open(false);
   }
 
@@ -129,6 +166,9 @@ export class Online {
     ws.onclose = event => {
       if(this.socket!==ws) return;
       this.socket = undefined; this.latest = undefined;
+      this.rooms=[]; this.roomsState='loading';
+      if(this.roomsTimer) clearTimeout(this.roomsTimer);
+      this.clearRoomRequest();
       if (this.pingTimer) clearInterval(this.pingTimer);
       if (event.code===1008&&event.reason==='Sitzung übernommen') { this.state='idle';this.error('Diese Sitzung ist in einem anderen Tab geöffnet.');return; }
       if (event.code===1008&&event.reason==='Serverpasswort') { this.state='idle';this.changed();return; }
@@ -158,24 +198,44 @@ export class Online {
     switch(wire.type) {
       case 'welcome':
         this.id=wire.id; this.token=wire.token;storage('ns-online-profile-'+this.name,wire.token); this.tickRate=wire.tickRate;this.snapshotRate=wire.snapshotRate??15;this.profile=wire.profile; this.state='online';
-        this.pingAt=0;this.lateStreak=0; this.retries=0; this.lastError=''; this.send({type:'list'});
+        storage('ns-online-name',this.name);
+        this.pingAt=0;this.lateStreak=0; this.retries=0; this.lastError='';
+        this.rooms=[]; this.roomsState='loading';
+        // A resumed socket may have lost its lobby on the server while offline.
+        // Do not show the old lobby before the server confirms membership again.
+        if(!this.joinedGame) this.room=undefined;
+        this.page='rooms'; this.requestRooms();
         break;
       case 'lobby':
+        if(this.room?.code!==(wire.room?.code??undefined)) {
+          this.messages=[];
+          this.result=undefined;
+          this.page=wire.room?'lobby':'rooms';
+        }
         this.room=wire.room??undefined;
+        if(this.roomRequest==='join'||this.roomRequest==='create') this.clearRoomRequest();
         if(!this.room) { this.match=undefined; this.joinedGame=false; this.latest=undefined; }
         break;
-      case 'rooms': this.rooms=wire.rooms; break;
+      case 'rooms':
+        if(this.roomsTimer) clearTimeout(this.roomsTimer);
+        this.rooms=wire.rooms; this.roomsState='ready';
+        break;
       case 'match':
         this.match=wire; this.result=undefined;this.scoreboard=[];this.spectating=!!wire.spectating; this.tickRate=wire.tickRate;
         this.latest=undefined;this.onMatch?.(wire); break;
       case 'scoreboard': this.scoreboard=wire.scores;this.onChange?.();return;
       case 'spectate': this.spectating=wire.active;break;
-      case 'left': this.room=undefined;this.match=undefined;this.latest=undefined;this.scoreboard=[];this.joinedGame=false;break;
+      case 'left':
+        this.clearRoomRequest();
+        this.room=undefined;this.match=undefined;this.latest=undefined;this.scoreboard=[];this.joinedGame=false;
+        this.result=undefined;this.messages=[];
+        this.page='rooms';this.requestRooms();
+        break;
       case 'result': this.result=wire; this.onResult?.(wire); break;
       case 'chat':
         this.messages=[...this.messages.slice(-79),wire]; this.onChat?.(wire);
         break;
-      case 'error': this.lastError=wire.message; break;
+      case 'error': this.clearRoomRequest(); this.lastError=wire.message; break;
       case 'pong': {
         this.ping=Math.max(0,Math.round(performance.now()-wire.sent)); this.pingAt=0;this.lateStreak=0;
         this.onChange?.(); return;
@@ -191,13 +251,16 @@ export class Online {
     const ws=this.socket; this.socket=undefined; ws?.close();
     this.state='idle'; this.latest=undefined; this.ping=undefined; this.pingAt=0;
     this.missed=0; this.attempted=0;
+    this.rooms=[];this.roomsState='loading';
+    if(this.roomsTimer) clearTimeout(this.roomsTimer);
+    this.clearRoomRequest();
     if(clear) {this.token=undefined; this.id=undefined; this.room=undefined; this.match=undefined; this.result=undefined; this.joinedGame=false; this.messages=[];}
   }
 
   private error(message: string) { this.lastError=message; this.changed(); }
   send(data: Record<string, unknown>) {
     if (this.socket?.readyState!==WebSocket.OPEN) return false;
-    this.socket.send(JSON.stringify(data)); return true;
+    try {this.socket.send(JSON.stringify(data));return true;} catch {return false;}
   }
   input(input: InputFrame) {
     if (!this.connected || this.socket?.readyState!==WebSocket.OPEN || this.socket.bufferedAmount>16384) return false;
@@ -210,35 +273,43 @@ export class Online {
   configure(fields: LobbyChange) { this.send({type:'configure',...fields}); }
 
   mount(element: HTMLElement, maps: string[], selectedMap: number, selectedMode: string, enter: ()=>void, page?: OnlinePage, preview?: MapPreview) {
-    this.ui=element; this.maps=maps; this.mapDefault=selectedMap; this.modeDefault=modes.some(([id])=>id===selectedMode)?selectedMode:"timed"; this.enter=enter;
+    this.ui=element; this.screen=undefined; this.maps=maps; this.mapDefault=selectedMap; this.modeDefault=modes.some(([id])=>id===selectedMode)?selectedMode:"timed"; this.enter=enter;
     if(preview) this.preview=preview;
-    if(page) this.page=page;
+    this.page=this.screenFor(page??this.page);
     this.paint();
   }
   show(page: OnlinePage) {
-    this.page=page; this.lastError=''; this.paint();
-    if (page==='rooms') this.send({type:'list'});
+    this.page=this.screenFor(page); this.lastError=''; this.changed();
+    if (this.page==='rooms') this.requestRooms();
   }
   private changed() {
-    this.refresh();
+    this.page=this.screenFor(this.page);
+    if(this.screen!==this.page) {
+      const wasInOnlineMenu=this.ui?.contains(document.activeElement);
+      this.paint();
+      if(wasInOnlineMenu) this.ui?.querySelector<HTMLElement>('[data-net-heading]')?.focus({preventScroll:true});
+    } else this.refresh();
     this.onChange?.();
   }
   private paint() {
     const root=this.ui;
     if(!root?.isConnected) return;
-    const nav = [['network','Multiplayer'],['rooms','Serverbrowser'],['lobby','Lobby'],['stats','Statistiken']];
-    root.innerHTML=`<div class="ns-online"><header class="ns-online-title"><div><div class="eyebrow">NEON STRIKE / NETZWERK</div><h1>${nav.find(([id])=>id===this.page)?.[1]}</h1></div><b data-net-status role="status"></b></header><nav class="ns-online-nav" aria-label="Online-Menü">${nav.map(([id,s])=>`<button data-net-page="${id}"${id===this.page?' class="current" aria-current="page"':''}>${s}</button>`).join('')}</nav><p class="ns-online-error" data-net-error role="status"></p><div data-online-content></div></div>`;
+
+    this.screen=this.page;
+    const nav: Array<[OnlinePage,string]> = [[this.room?'lobby':'rooms',this.room?'Meine Lobby':'Spielen'],['stats','Rangliste']];
+    const title = this.page==='network'?'Multiplayer':this.page==='rooms'?'Online spielen':this.page==='stats'?'Rangliste':'Meine Lobby';
+    root.innerHTML=`<section class="ns-online" data-net-screen="${this.page}"><header class="ns-online-title"><div><div class="eyebrow">NEON STRIKE / ONLINE</div><h1 data-net-heading tabindex="-1">${title}</h1></div><b data-net-status role="status"></b></header>${this.connected?`<nav class="ns-online-nav" aria-label="Online-Menü">${nav.map(([id,label])=>`<button data-net-page="${id}"${id===this.page?' class="current" aria-current="page"':''}>${label}</button>`).join('')}<button class="ns-nav-end" data-net-act="disconnect">Trennen</button></nav>`:''}<p class="ns-online-error" data-net-error role="status"></p><div data-online-content></div></section>`;
     const content=root.querySelector<HTMLElement>('[data-online-content]');
     if(!content) return;
     if(this.page==='network') {
-      content.innerHTML=`<div class="ns-online-stack"><form data-net-connect><h2>Multiplayer starten</h2><p>Wähle deinen Spielernamen. Der Browser merkt ihn sich für das nächste Mal.</p><div class="ns-online-fields"><label>Spielername<input name="name" required minlength="2" maxlength="24" autocomplete="nickname" value="${text(storage('ns-online-name'))}"></label><label data-net-server-password hidden>Serverpasswort<input name="password" type="password" autocomplete="off" disabled></label></div><button class="primary">Verbinden</button></form><div data-net-connected></div></div>`;
+      content.innerHTML=`<form class="ns-online-card ns-name-gate" data-net-connect><span class="eyebrow">DEIN SPIELERPROFIL</span><h2>Wie heißt du?</h2><p>Unter diesem Namen sehen dich andere in der Lobby und im Match.</p><label>Spielername<input name="name" required minlength="2" maxlength="24" autocomplete="nickname" value="${text(this.name||storage('ns-online-name'))}"></label><label data-net-server-password hidden>Serverpasswort<input name="password" type="password" autocomplete="off" disabled></label><div class="ns-name-actions"><button class="primary" data-net-connect-submit>Weiter</button><button type="button" data-net-act="cancel-connect" hidden>Abbrechen</button></div><small>Dein Name wird auf diesem Gerät gespeichert.</small></form>`;
       void this.checkPasswordRequirement(content);
     } else if (this.page==='rooms') {
-      content.innerHTML=`<div class="ns-online-stack"><div class="ns-online-split"><h2>Öffentliche Lobbys</h2><button data-net-act="refresh">Aktualisieren</button></div><div data-net-rooms></div><form data-net-join><h2>Mit Code beitreten</h2><label>Lobby-Code<input name="code" maxlength="10" required autocomplete="off"></label><button>Beitreten</button></form></div>`;
+      content.innerHTML=`<div class="ns-online-hub"><section class="ns-online-card ns-public-rooms"><div class="ns-online-split"><div><span class="eyebrow">BEITRETEN</span><h2>Öffentliche Lobbys</h2></div><button data-net-act="refresh">Aktualisieren</button></div><div data-net-rooms aria-live="polite"></div></section><div class="ns-online-stack ns-room-actions"><form class="ns-online-card" data-net-join><div><span class="eyebrow">MIT FREUNDEN</span><h2>Mit Code beitreten</h2></div><label>Lobby-Code<input name="code" maxlength="10" required autocomplete="off" autocapitalize="characters" spellcheck="false" placeholder="Code eingeben"></label><button data-net-join-submit>Beitreten</button></form><details class="ns-online-card ns-create-box"><summary data-net-open-create><span><span class="eyebrow">HOST</span><strong>Lobby erstellen</strong></span><i aria-hidden="true">⌄</i></summary><form data-net-create><div class="ns-online-fields"><label>Lobbyname<input name="name" maxlength="40" placeholder="Meine Arena"></label><label>Modus<select name="mode">${opts(modes.map(([a,b])=>[a,b] as const),this.modeDefault)}</select></label><label>Teamgröße<select name="teams">${opts(teams,1)}</select></label></div><div class="ns-map-field" data-create-map></div><label class="ns-online-check"><input type="checkbox" name="private"> Privat (nur mit Code)</label><button class="primary" data-net-create-submit>Lobby erstellen</button></form></details></div></div>`;
     } else if (this.page==='lobby') {
-      content.innerHTML=`<div class="ns-online-stack"><div data-net-lobby></div><form data-net-create><h2>Neue Lobby</h2><div class="ns-online-fields"><label>Lobbyname<input name="name" maxlength="40" placeholder="Meine Arena"></label><label>Modus<select name="mode">${opts(modes.map(([a,b])=>[a,b] as const),this.modeDefault)}</select></label><label>Teamgröße<select name="teams">${opts(teams,1)}</select></label><label class="ns-online-check"><input type="checkbox" name="private"> Privat (nur mit Code)</label></div><div class="ns-map-field" data-create-map></div><button class="primary">Lobby erstellen</button></form><aside data-net-chat-panel hidden><h2>Lobby-Chat</h2><div data-net-chat aria-live="polite"></div><form data-net-chat-form class="ns-inline"><input name="text" aria-label="Nachricht" maxlength="140" placeholder="Nachricht …" required><button>Senden</button></form></aside></div>`;
+      content.innerHTML=`<div class="ns-online-stack"><div data-net-lobby></div><aside class="ns-online-card ns-lobby-chat" data-net-chat-panel><h2>Lobby-Chat</h2><div data-net-chat aria-live="polite"></div><form data-net-chat-form class="ns-inline"><input name="text" aria-label="Nachricht" maxlength="140" placeholder="Nachricht schreiben …" required><button>Senden</button></form></aside></div>`;
     } else {
-      content.innerHTML=`<div class="ns-online-stack"><div class="ns-online-split"><h2>Rangliste</h2><button data-net-act="stats">Laden</button></div><div data-net-stats>Statistiken werden geladen …</div></div>`;
+      content.innerHTML=`<section class="ns-online-card"><div class="ns-online-split"><h2>Rangliste</h2><button data-net-act="stats">Neu laden</button></div><div data-net-stats>Rangliste wird geladen …</div></section>`;
       void this.stats();
     }
     root.onclick=e=>{
@@ -262,11 +333,12 @@ export class Online {
       const form=e.target;
       if(!(form instanceof HTMLFormElement)) return;
       e.preventDefault(); const f=new FormData(form);
-      if('netConnect' in form.dataset) this.connect(String(f.get('name')??''),String(f.get('password')??''));
+      if('netConnect' in form.dataset) {
+        if(this.state==='idle') this.connect(String(f.get('name')??''),String(f.get('password')??''));
+      }
       else if('netJoin' in form.dataset) this.join(String(f.get('code')??''));
       else if('netCreate' in form.dataset) {
-        if(!this.connected){this.error('Verbinde dich zuerst unter Multiplayer.');return;}
-        this.send({type:'create',name:String(f.get('name')??''),map:Number(f.get('map')),mode:String(f.get('mode')),teams:Number(f.get('teams')),private:f.has('private')});
+        this.requestRoom('create',{type:'create',name:String(f.get('name')??''),map:Number(f.get('map')),mode:String(f.get('mode')),teams:Number(f.get('teams')),private:f.has('private')});
       } else if ('netChatForm' in form.dataset && this.chat(String(f.get('text')??''))) form.reset();
     };
     root.onchange=e=>{
@@ -328,10 +400,11 @@ export class Online {
   private action(action: string) {
     const me=this.room?.members.find(m=>m.id===this.id);
     switch(action) {
-      case 'refresh': if(this.connected) this.send({type:'list'}); else this.error('Verbinde dich zuerst unter Multiplayer.'); break;
+      case 'refresh': this.requestRooms(); break;
       case 'stats': void this.stats(); break;
-      case 'leave': this.send({type:'leave'}); this.room=undefined; this.match=undefined; this.result=undefined; this.latest=undefined; this.joinedGame=false; this.messages=[]; this.refresh(); break;
-      case 'disconnect': this.close(); this.refresh(); break;
+      case 'leave': this.requestRoom('leave',{type:'leave'}); break;
+      case 'disconnect': this.close(); this.lastError=''; this.changed(); break;
+      case 'cancel-connect': this.close(false); this.lastError=''; this.changed(); break;
       case 'ready': if(me) this.send({type:'ready',ready:!me.ready}); break;
       case 'spectate': if(me) this.send({type:'spectate',active:!me.spectating}); break;
       case 'start': this.send({type:'start'}); break;
@@ -345,9 +418,9 @@ export class Online {
   }
 
   private join(code: string) {
-    if(!this.connected){this.error('Verbinde dich zuerst unter Multiplayer.');return;}
-    this.send({type:'join',code:code.trim().toUpperCase()});
-    this.show('lobby');
+    const normalized=code.trim().toUpperCase();
+    if(!normalized){this.error('Gib einen Lobby-Code ein.');return;}
+    this.requestRoom('join',{type:'join',code:normalized});
   }
 
   private refresh() {
@@ -357,14 +430,27 @@ export class Online {
       const el=root.querySelector<HTMLElement>(selector);
       if(el && this.rendered.get(el)!==html){el.innerHTML=html;this.rendered.set(el,html);}
     };
-    set('[data-net-status]',this.connected?'Verbunden · '+text(this.profile?.name??this.name):this.state==='idle'?'Noch nicht verbunden':'Verbindung …');
+
+    const busy=this.state==='connecting'||this.state==='reconnecting';
+    set('[data-net-status]',this.connected?'Verbunden · '+text(this.profile?.name??this.name):this.state==='reconnecting'?'Verbindung wird wiederhergestellt …':busy?'Verbindung wird aufgebaut …':'');
     set('[data-net-error]',text(this.lastError));
-    set('[data-net-connected]',this.connected?'<div class="ns-online-split"><button data-net-act="rooms">Serverbrowser öffnen</button><button data-net-act="lobby">Lobby öffnen</button><button data-net-act="disconnect">Trennen</button></div>':'');
-    set('[data-net-rooms]',!this.connected?'<p>Kein Server verbunden.</p>':this.rooms.length?
-      '<ul class="ns-online-list">'+this.rooms.map(r=>`<li><div><b>${text(r.name)}</b><small>${text(this.maps[r.map])} · ${text(modes.find(([v])=>v===r.mode)?.[1])} · ${r.players??r.members?.length??0} online</small></div><button data-room-code="${text(r.code)}">${r.status==='playing'?'Zuschauen':'Beitreten'}</button></li>`).join('')+'</ul>':'<p>Keine öffentliche Lobby gefunden.</p>');
+    const gate=root.querySelector<HTMLFormElement>('[data-net-connect]');
+    if(gate) {
+      gate.setAttribute('aria-busy',String(busy));
+      for(const field of gate.querySelectorAll<HTMLInputElement>('input')) field.readOnly=busy;
+      const submit=gate.querySelector<HTMLButtonElement>('[data-net-connect-submit]')!;
+      submit.disabled=busy;
+      submit.textContent=busy?'Verbinden …':'Weiter';
+      gate.querySelector<HTMLButtonElement>('[data-net-act="cancel-connect"]')!.hidden=!busy;
+    }
+    const requestBusy=!!this.roomRequest;
+    const roomsMarkup=this.roomsState==='loading' ? '<p class="ns-online-empty">Öffentliche Lobbys werden geladen …</p>'
+      : this.roomsState==='error' ? '<p class="ns-online-empty">Lobbys konnten nicht geladen werden. Versuch es über Aktualisieren erneut.</p>'
+      : this.rooms.length ? '<ul class="ns-online-list ns-room-list">'+this.rooms.map(r=>`<li><div><b>${text(r.name)}</b><small>${text(this.maps[r.map])} · ${text(modes.find(([v])=>v===r.mode)?.[1])} · ${r.players??r.members?.length??0}${r.maxPlayers?'/'+r.maxPlayers:''} Plätze</small></div><button data-room-code="${text(r.code)}"${requestBusy?' disabled':''}>${r.status==='playing'?'Zuschauen':'Beitreten'}</button></li>`).join('')+'</ul>'
+      : '<p class="ns-online-empty">Gerade ist keine öffentliche Lobby offen. Erstelle eine Lobby oder tritt mit einem Code bei.</p>';
+    set('[data-net-rooms]',roomsMarkup);
+    for(const button of root.querySelectorAll<HTMLButtonElement>('[data-net-join-submit],[data-net-create-submit]')) button.disabled=requestBusy;
     const room=this.room;
-    const creation=root.querySelector<HTMLFormElement>('[data-net-create]'); if(creation) creation.hidden=!!room;
-    const chatPanel=root.querySelector<HTMLElement>('[data-net-chat-panel]'); if(chatPanel) chatPanel.hidden=!room;
     if(room) {
       const me=room.members.find(m=>m.id===this.id), host=room.host===this.id, canConfig=host&&room.status!=='playing';
       const tuning=canConfig?`<div class="ns-online-fields"><label>Modus<select data-net-field="mode">${opts(modes.map(([a,b])=>[a,b] as const),room.mode)}</select></label><label>Teamgröße<select data-net-field="teams">${opts(teams,room.teams)}</select></label></div>${lobbyMapPicker('host',room.mode,room.map,this.preview)}`:'';
@@ -374,9 +460,13 @@ export class Online {
       const memberRows=room.members.map(m=>`<li><div><b>${text(m.name)}${m.id===room.host?' · HOST':''}${m.id===this.id?' · DU':''}</b><small>${room.teams>1?'Team '+m.team+' · ':''}${!m.connected?'Getrennt':m.spectating?'Zuschauer':m.ready?'Bereit':'Nicht bereit'}</small></div></li>`).join('');
       const scores=this.result?.scores;
       const result=this.result?`<section class="ns-online-results"><h2>Ergebnis</h2><p>${this.result.winner===this.id?'Du hast gewonnen.':this.result.winner?'Gewinner: '+text(room.members.find(m=>m.id===this.result?.winner)?.name??this.result.winner):'Match beendet.'}</p>${Array.isArray(scores)?this.scoreTable(scores):''}</section>`:'';
-      set('[data-net-lobby]',`<div class="ns-online-split"><div><h2>${text(room.name)}</h2><p>${room.private?'Privat':'Öffentlich'} · Code <strong>${text(room.code)}</strong> · ${text(this.maps[room.map])}</p></div><button data-net-act="copy">Code kopieren</button></div>${tuning}${teamSelect}<ul class="ns-online-list">${memberRows}</ul><div class="ns-online-controls">${room.status==='playing'&&this.match?'<button class="primary" data-net-act="enter">Match betreten</button>':''}${room.status!=='playing'&&me?`${me.spectating?'':`<button data-net-act="ready">${me.ready?'Nicht bereit':'Bereit'}</button>`}<button data-net-act="spectate">${me.spectating?'Mitspielen':'Zuschauen'}</button>${host?'<button class="primary" data-net-act="start">Match starten</button>':''}`:''}<button data-net-act="leave">Lobby verlassen</button></div>${result}`);
+
+      const status = room.status==='playing'?'Läuft':me?.ready?'Du bist bereit':'Wartet auf Spieler';
+      const controls = `<div class="ns-online-controls">${room.status==='playing'&&this.match?`<button class="primary" data-net-act="enter">${this.spectating?'Match ansehen':'Match betreten'}</button>`:''}${room.status!=='playing'&&me?`${me.spectating?'':`<button class="${host?'':'primary'}" data-net-act="ready" aria-pressed="${me.ready}">${me.ready?'Nicht bereit':'Bereit'}</button>`}<button data-net-act="spectate">${me.spectating?'Mitspielen':'Zuschauen'}</button>${host?'<button class="primary" data-net-act="start">Match starten</button>':''}`:''}<button class="ns-leave-lobby" data-net-act="leave"${this.roomRequest==='leave'?' disabled':''}>Lobby verlassen</button></div>`;
+      set('[data-net-lobby]',`<section class="ns-online-card ns-lobby-overview"><div class="ns-online-split"><div><span class="eyebrow">${room.private?'PRIVATE LOBBY':'ÖFFENTLICHE LOBBY'}</span><h2>${text(room.name)}</h2><p>${text(this.maps[room.map])} · ${text(modes.find(([v])=>v===room.mode)?.[1])} · ${status}</p></div><button data-net-act="copy">Code kopieren <strong data-net-room-code-text>${text(room.code)}</strong></button></div>${controls}</section><div class="ns-lobby-layout"><section class="ns-online-card ns-lobby-members"><h2>Spieler <small>${room.members.length}${room.maxPlayers?'/'+room.maxPlayers:''}</small></h2>${teamSelect}<ul class="ns-online-list">${memberRows}</ul></section>${canConfig?`<section class="ns-online-card ns-lobby-options"><span class="eyebrow">NUR HOST</span><h2>Match-Einstellungen</h2>${tuning}</section>`:''}</div>${result}`);
+
       set('[data-net-chat]',this.messages.slice(-12).map(m=>`<p><b>${text(m.name)}</b> ${text(m.text)}</p>`).join(''));
-    } else set('[data-net-lobby]',this.connected?'<p>Erstelle eine Lobby oder tritt im Serverbrowser per Code bei.</p>':'<p>Verbinde dich zuerst unter Multiplayer.</p>');
+    }
   }
 
   private scoreTable(scores: Score[]) {
@@ -385,7 +475,7 @@ export class Online {
   private async stats() {
     const root=this.ui;
     const output=root?.querySelector<HTMLElement>('[data-net-stats]');
-    if(!output) return;
+    if(!output||!this.connected) return;
     try {
       const res = await fetch('/api/leaderboard',{signal:AbortSignal.timeout(6000)});
       if(!res.ok) throw Error();
