@@ -296,20 +296,44 @@ export class Online {
     if(!root?.isConnected) return;
 
     this.screen=this.page;
-    const nav: Array<[OnlinePage,string]> = [[this.room?'lobby':'rooms',this.room?'Meine Lobby':'Spielen'],['stats','Rangliste']];
-    const title = this.page==='network'?'Multiplayer':this.page==='rooms'?'Online spielen':this.page==='stats'?'Rangliste':'Meine Lobby';
-    root.innerHTML=`<section class="ns-online" data-net-screen="${this.page}"><header class="ns-online-title"><div><div class="eyebrow">NEON STRIKE / ONLINE</div><h1 data-net-heading tabindex="-1">${title}</h1></div><b data-net-status role="status"></b></header>${this.connected?`<nav class="ns-online-nav" aria-label="Online-Menü">${nav.map(([id,label])=>`<button data-net-page="${id}"${id===this.page?' class="current" aria-current="page"':''}>${label}</button>`).join('')}<button class="ns-nav-end" data-net-act="disconnect">Trennen</button></nav>`:''}<p class="ns-online-error" data-net-error role="status"></p><div data-online-content></div></section>`;
+    const nav: Array<[OnlinePage,string]> = [[this.room?'lobby':'rooms',this.room?'Meine Lobby':'Lobbys'],['stats','Rangliste']];
+    const title = this.page==='stats'?'Rangliste':this.page==='lobby'?'Meine Lobby':'Multiplayer';
+    const intro = this.page==='network'?'Melde dich mit deinem Spielernamen an.':this.page==='stats'?'Die besten Spieler auf diesem Server.':'';
+    root.innerHTML=`<section class="ns-online" data-net-screen="${this.page}">
+      <header class="ns-online-title"><div><h1 data-net-heading tabindex="-1">${title}</h1>${intro?`<p>${intro}</p>`:''}</div>
+      <div class="ns-connection"><span data-net-status role="status"></span>${this.connected?'<button class="ns-nav-end" data-net-act="disconnect">Trennen</button>':''}</div></header>
+      ${this.connected?`<nav class="ns-online-nav" aria-label="Online-Menü">${nav.map(([id,label])=>`<button data-net-page="${id}"${id===this.page?' class="current" aria-current="page"':''}>${label}</button>`).join('')}</nav>`:''}
+      <p class="ns-online-error" data-net-error role="status"></p><div data-online-content></div>
+    </section>`;
     const content=root.querySelector<HTMLElement>('[data-online-content]');
     if(!content) return;
     if(this.page==='network') {
       content.innerHTML=`<form class="ns-online-card ns-name-gate" data-net-connect><span class="eyebrow">DEIN SPIELERPROFIL</span><h2>Wie heißt du?</h2><p>Unter diesem Namen sehen dich andere in der Lobby und im Match.</p><label>Spielername<input name="name" required minlength="2" maxlength="24" autocomplete="nickname" value="${text(this.name||storage('ns-online-name'))}"></label><label data-net-server-password hidden>Serverpasswort<input name="password" type="password" autocomplete="off" disabled></label><div class="ns-name-actions"><button class="primary" data-net-connect-submit>Weiter</button><button type="button" data-net-act="cancel-connect" hidden>Abbrechen</button></div><small>Dein Name wird auf diesem Gerät gespeichert.</small></form>`;
       void this.checkPasswordRequirement(content);
     } else if (this.page==='rooms') {
-      content.innerHTML=`<div class="ns-online-hub"><section class="ns-online-card ns-public-rooms"><div class="ns-online-split"><div><span class="eyebrow">BEITRETEN</span><h2>Öffentliche Lobbys</h2></div><button data-net-act="refresh">Aktualisieren</button></div><div data-net-rooms aria-live="polite"></div></section><div class="ns-online-stack ns-room-actions"><form class="ns-online-card" data-net-join><div><span class="eyebrow">MIT FREUNDEN</span><h2>Mit Code beitreten</h2></div><label>Lobby-Code<input name="code" maxlength="10" required autocomplete="off" autocapitalize="characters" spellcheck="false" placeholder="Code eingeben"></label><button data-net-join-submit>Beitreten</button></form><details class="ns-online-card ns-create-box"><summary data-net-open-create><span><span class="eyebrow">HOST</span><strong>Lobby erstellen</strong></span><i aria-hidden="true">⌄</i></summary><form data-net-create><div class="ns-online-fields"><label>Lobbyname<input name="name" maxlength="40" placeholder="Meine Arena"></label><label>Modus<select name="mode">${opts(modes.map(([a,b])=>[a,b] as const),this.modeDefault)}</select></label><label>Teamgröße<select name="teams">${opts(teams,1)}</select></label></div><div class="ns-map-field" data-create-map></div><label class="ns-online-check"><input type="checkbox" name="private"> Privat (nur mit Code)</label><button class="primary" data-net-create-submit>Lobby erstellen</button></form></details></div></div>`;
+      content.innerHTML=`<div class="ns-online-hub">
+        <section class="ns-online-card ns-public-rooms" aria-labelledby="ns-public-title">
+          <div class="ns-online-split ns-room-header"><div><h2 id="ns-public-title">Öffentliche Lobbys</h2><p data-net-room-count>Offene Lobbys auf diesem Server</p></div><button data-net-act="refresh">Aktualisieren</button></div>
+          <div data-net-rooms aria-live="polite"></div>
+        </section>
+        <aside class="ns-online-card ns-room-actions" aria-label="Mit Freunden spielen">
+          <h2>Mit Freunden spielen</h2>
+          <details class="ns-create-box">
+            <summary data-net-open-create><strong>Lobby erstellen</strong><i aria-hidden="true">⌄</i></summary>
+            <form data-net-create>
+              <div class="ns-online-fields"><label>Lobbyname<input name="name" maxlength="40" placeholder="Meine Arena"></label><label>Modus<select name="mode">${opts(modes.map(([a,b])=>[a,b] as const),this.modeDefault)}</select></label><label>Teamgröße<select name="teams">${opts(teams,1)}</select></label></div>
+              <div class="ns-map-field" data-create-map></div>
+              <label class="ns-online-check"><input type="checkbox" name="private"> Privat (nur mit Code)</label>
+              <button class="primary" data-net-create-submit>Lobby erstellen</button>
+            </form>
+          </details>
+          <form data-net-join><label>Lobby-Code<input name="code" maxlength="10" required autocomplete="off" autocapitalize="characters" spellcheck="false" placeholder="Code eingeben"></label><button data-net-join-submit>Beitreten</button></form>
+        </aside>
+      </div>`;
     } else if (this.page==='lobby') {
       content.innerHTML=`<div class="ns-online-stack"><div data-net-lobby></div><aside class="ns-online-card ns-lobby-chat" data-net-chat-panel><h2>Lobby-Chat</h2><div data-net-chat aria-live="polite"></div><form data-net-chat-form class="ns-inline"><input name="text" aria-label="Nachricht" maxlength="140" placeholder="Nachricht schreiben …" required><button>Senden</button></form></aside></div>`;
     } else {
-      content.innerHTML=`<section class="ns-online-card"><div class="ns-online-split"><h2>Rangliste</h2><button data-net-act="stats">Neu laden</button></div><div data-net-stats>Rangliste wird geladen …</div></section>`;
+      content.innerHTML=`<section class="ns-online-card ns-stats"><div class="ns-online-split"><h2>Server-Bestenliste</h2><button data-net-act="stats">Neu laden</button></div><div data-net-stats>Rangliste wird geladen …</div></section>`;
       void this.stats();
     }
     root.onclick=e=>{
@@ -400,6 +424,11 @@ export class Online {
   private action(action: string) {
     const me=this.room?.members.find(m=>m.id===this.id);
     switch(action) {
+      case 'open-create': {
+        const panel=this.ui?.querySelector<HTMLDetailsElement>('.ns-create-box');
+        if(panel){panel.open=true;panel.querySelector<HTMLInputElement>('input[name="name"]')?.focus();}
+        break;
+      }
       case 'refresh': this.requestRooms(); break;
       case 'stats': void this.stats(); break;
       case 'leave': this.requestRoom('leave',{type:'leave'}); break;
@@ -447,7 +476,8 @@ export class Online {
     const roomsMarkup=this.roomsState==='loading' ? '<p class="ns-online-empty">Öffentliche Lobbys werden geladen …</p>'
       : this.roomsState==='error' ? '<p class="ns-online-empty">Lobbys konnten nicht geladen werden. Versuch es über Aktualisieren erneut.</p>'
       : this.rooms.length ? '<ul class="ns-online-list ns-room-list">'+this.rooms.map(r=>`<li><div><b>${text(r.name)}</b><small>${text(this.maps[r.map])} · ${text(modes.find(([v])=>v===r.mode)?.[1])} · ${r.players??r.members?.length??0}${r.maxPlayers?'/'+r.maxPlayers:''} Plätze</small></div><button data-room-code="${text(r.code)}"${requestBusy?' disabled':''}>${r.status==='playing'?'Zuschauen':'Beitreten'}</button></li>`).join('')+'</ul>'
-      : '<p class="ns-online-empty">Gerade ist keine öffentliche Lobby offen. Erstelle eine Lobby oder tritt mit einem Code bei.</p>';
+      : '<div class="ns-online-empty"><strong>Gerade ist keine öffentliche Lobby offen</strong><p>Erstelle eine Lobby oder tritt mit einem Code bei.</p><button data-net-act="open-create">Eigene Lobby erstellen</button></div>';
+    set('[data-net-room-count]',this.roomsState==='loading'?'Suche nach Lobbys …':this.roomsState==='error'?'Liste aktuell nicht erreichbar':this.rooms.length===1?'1 Lobby verfügbar':this.rooms.length+' Lobbys verfügbar');
     set('[data-net-rooms]',roomsMarkup);
     for(const button of root.querySelectorAll<HTMLButtonElement>('[data-net-join-submit],[data-net-create-submit]')) button.disabled=requestBusy;
     const room=this.room;
@@ -457,7 +487,7 @@ export class Online {
       const limit=Math.min(25,Math.ceil((room.maxPlayers??32)/room.teams));
       const teamOptions=[[0,'Automatisch'] as const,...Array.from({length:limit},(_,i)=>[i+1,`Team ${i+1}`] as const)];
       const teamSelect=room.teams>1&&me&&!me.spectating&&room.status!=='playing'?`<label class="ns-online-check">Dein Team<select data-net-field="memberteam">${opts(teamOptions,me.team)}</select></label>`:'';
-      const memberRows=room.members.map(m=>`<li><div><b>${text(m.name)}${m.id===room.host?' · HOST':''}${m.id===this.id?' · DU':''}</b><small>${room.teams>1?'Team '+m.team+' · ':''}${!m.connected?'Getrennt':m.spectating?'Zuschauer':m.ready?'Bereit':'Nicht bereit'}</small></div></li>`).join('');
+      const memberRows=room.members.map(m=>`<li data-ready="${m.ready&&m.connected&&!m.spectating}"><div><b>${text(m.name)}${m.id===room.host?' · HOST':''}${m.id===this.id?' · DU':''}</b><small>${room.teams>1?'Team '+m.team+' · ':''}${!m.connected?'Getrennt':m.spectating?'Zuschauer':m.ready?'Bereit':'Nicht bereit'}</small></div></li>`).join('');
       const scores=this.result?.scores;
       const result=this.result?`<section class="ns-online-results"><h2>Ergebnis</h2><p>${this.result.winner===this.id?'Du hast gewonnen.':this.result.winner?'Gewinner: '+text(room.members.find(m=>m.id===this.result?.winner)?.name??this.result.winner):'Match beendet.'}</p>${Array.isArray(scores)?this.scoreTable(scores):''}</section>`:'';
 

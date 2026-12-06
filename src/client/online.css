@@ -85,3 +85,60 @@
 .ns-online :is(button,input,summary,select):focus-visible{outline:2px solid #f4d293;outline-offset:2px}
 @media (max-width:760px){.ns-online-hub,.ns-lobby-layout{grid-template-columns:minmax(0,1fr)}.ns-public-rooms{min-height:auto}}
 @media (max-width:480px){.ns-online-nav button{flex-basis:auto}.ns-lobby-overview .ns-leave-lobby{margin-left:0}.ns-lobby-overview .ns-online-controls button{flex:1 1 124px}.ns-room-list li{padding-inline:0}}
+
+/* Multiplayer hub: a quiet stage, a lobby list and one friend-actions rail. */
+#overlay:has(.ns-online){background:radial-gradient(ellipse at 87% 2%,#283443 0%,transparent 54%),linear-gradient(145deg,#13191d,#101518 72%)}
+.ns-online{width:min(100%,1120px);margin:clamp(20px,4vw,47px) auto clamp(28px,5vw,62px)}
+.ns-online-title{align-items:flex-end;gap:12px 24px;margin:0 0 18px}
+.ns-online-title h1{font-size:clamp(34px,5vw,56px);margin:0;line-height:1.04}
+.ns-online-title p{margin:8px 0 0}
+.ns-connection{display:flex;align-items:center;gap:10px;max-width:100%;margin-bottom:3px;flex-wrap:wrap}
+.ns-connection [data-net-status]{color:#e5e9e9;font-size:12px;line-height:1.3;padding:8px 11px;border:1px solid #ffffff20;background:#111b20;border-radius:20px;overflow-wrap:anywhere}
+.ns-connection [data-net-status]:empty{display:none}
+.ns-connection [data-net-status]:before{content:'';display:inline-block;width:7px;height:7px;margin-right:8px;border-radius:50%;background:#cbb183;vertical-align:1px}
+.ns-online[data-net-screen]:not([data-net-screen="network"]) .ns-connection [data-net-status]:before{background:#a5c78b}
+.ns-connection .ns-nav-end{background:transparent;color:#bec8ce;padding:7px 10px;border-radius:5px;font-size:12px}
+.ns-online .ns-online-nav{background:transparent;border:0;border-bottom:1px solid #ffffff25;border-radius:0;padding:0;gap:12px;margin:0 0 18px}
+.ns-online .ns-online-nav button{flex:0 1 auto;padding:10px 15px;min-height:44px;background:transparent;color:#c0c9d0;border:0;border-bottom:2px solid transparent;border-radius:0}
+.ns-online .ns-online-nav .current{color:#f6ead7;border-color:var(--ns-gold);background:#d7ad6814}
+.ns-online .ns-online-nav button:hover{color:white;background:#ffffff0b}
+.ns-online .ns-online-card{background:#182128;border-color:#ffffff20;border-radius:11px}
+.ns-online-hub{grid-template-columns:minmax(0,1.8fr) minmax(0,1fr);align-items:stretch;gap:14px}
+.ns-online-card h2{margin:0 0 7px;font-size:clamp(19px,2.4vw,26px)}
+.ns-room-header{align-items:flex-start;gap:14px}
+.ns-room-header p{margin:0;font-size:13px}
+.ns-room-header button,.ns-online .ns-room-list button{border-radius:6px;min-height:41px;padding:8px 13px}
+.ns-public-rooms{min-height:0}
+.ns-online-empty{max-width:none;margin:16px 0 0;padding:18px;border:1px solid #ffffff14;background:#10181c;color:#c3ccd2}
+.ns-online-empty strong{display:block;color:#f5efe5;font-size:15px;margin-bottom:4px}
+.ns-online-empty p{margin:0}
+.ns-online-empty [data-net-act="open-create"]{margin-top:12px;border-radius:6px;padding:8px 12px}
+.ns-room-actions{display:grid;align-content:start;gap:14px;min-width:0}
+.ns-room-actions h2{font-size:18px;margin:0}
+.ns-room-actions .ns-create-box{padding:0}
+.ns-room-actions .ns-create-box>summary{background:#e1c08e;color:#171a1b;min-height:44px;border-radius:6px;padding:10px 13px}
+.ns-room-actions .ns-create-box>summary strong,.ns-room-actions .ns-create-box>summary i{color:inherit;font-size:14px}
+.ns-room-actions .ns-create-box[open]>summary{border-radius:6px 6px 0 0}
+.ns-room-actions .ns-create-box form{display:grid;gap:10px;background:#11191e;padding:12px;border:1px solid #ffffff1f;border-top:0;border-radius:0 0 6px 6px}
+.ns-room-actions [data-net-join]{display:grid;grid-template-columns:minmax(0,1fr) auto;gap:8px;align-items:end;border-top:1px solid #ffffff1b;padding-top:12px}
+.ns-room-actions [data-net-join] input{width:100%;min-height:44px;text-transform:uppercase}
+.ns-room-actions [data-net-join] input::placeholder{text-transform:none}
+.ns-room-actions [data-net-join] button{border-radius:6px;padding-inline:12px}
+.ns-online .ns-room-list li{gap:10px;padding-inline:0}
+.ns-online .ns-room-list li small{line-height:1.4}
+.ns-lobby-members li b{font-size:14px}
+.ns-lobby-members li small{display:flex;gap:6px;align-items:center}
+.ns-lobby-members li[data-ready="true"] small{color:#b4d2a3}
+.ns-lobby-options .ns-online-fields{grid-template-columns:repeat(2,minmax(0,1fr))}
+.ns-online .ns-lobby-chat .ns-inline{padding:0;background:transparent;border:0}
+.ns-online .ns-lobby-chat .ns-inline input{min-width:7rem}
+.ns-stats{overflow-x:auto}
+.ns-stats .ns-online-split{margin-bottom:12px}
+.ns-online .ns-name-gate{margin-left:0;margin-top:8px}
+.ns-online .ns-name-gate [data-net-connect-submit]{border-radius:6px}
+@media(max-width:780px){.ns-online-hub,.ns-lobby-layout{grid-template-columns:minmax(0,1fr)}.ns-online .ns-online-nav{gap:4px}}
+@media(max-width:420px){.ns-room-actions [data-net-join] button{padding-inline:10px}.ns-online-title{margin-bottom:10px}.ns-lobby-options .ns-online-fields{grid-template-columns:minmax(0,1fr)}}
+
+
+@media (max-width:620px){#menu:has(.ns-online) .homeNav{white-space:normal;overflow:visible;flex-wrap:wrap;gap:0 12px;padding-block:4px}#menu:has(.ns-online) .homeNav button{padding:10px 0;min-height:39px}}
+@media (min-width:781px){.ns-online-empty [data-net-act="open-create"]{display:none}}
