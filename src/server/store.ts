@@ -23,6 +23,9 @@ export class PlayerStore {
       CREATE TABLE IF NOT EXISTS sessions (
         digest TEXT PRIMARY KEY, profile_id TEXT NOT NULL REFERENCES profiles(id) ON DELETE CASCADE
       );
+      CREATE TABLE IF NOT EXISTS portal_profiles (
+        subject TEXT PRIMARY KEY, profile_id TEXT NOT NULL REFERENCES profiles(id) ON DELETE CASCADE
+      );
       CREATE INDEX IF NOT EXISTS profile_leaderboard ON profiles(score DESC, wins DESC);
     `);
   }
@@ -40,6 +43,16 @@ export class PlayerStore {
       this.db.query('INSERT INTO sessions(digest,profile_id) VALUES(?,?)').run(tokenDigest(token),id);
     })();
     return {profile:{id,name,matches:0,wins:0,kills:0,score:0},token};
+  }
+  portalProfile(subject:string,name:string):Profile {
+    return this.db.transaction(()=>{
+      const mapped=this.db.query<{profile_id:string},[string]>('SELECT profile_id FROM portal_profiles WHERE subject=?').get(subject);
+      if(mapped)return this.update(mapped.profile_id,name)!;
+      const id=randomUUID();
+      this.db.query('INSERT INTO profiles(id,name,created_at) VALUES(?,?,?)').run(id,name,Date.now());
+      this.db.query('INSERT INTO portal_profiles(subject,profile_id) VALUES(?,?)').run(subject,id);
+      return this.profile(id)!;
+    })();
   }
   update(id:string,name:string):Profile|null {
     this.db.query('UPDATE profiles SET name=? WHERE id=?').run(name,id);

@@ -1,0 +1,15 @@
+# Neon Strike: Portal-Anbindung
+
+## Lokal starten
+- Bun 1.4+: bun install, bun run build, bun run start.
+- Eigenbetrieb ohne Portal: PORTAL_ORIGIN und PORTAL_INTERNAL_TOKEN weglassen.
+- Integrationsbetrieb: beide setzen, z. B. PORTAL_ORIGIN=http://127.0.0.1:3730 und PORTAL_INTERNAL_TOKEN aus der Serverkonfiguration (nie im Browser). PORTAL_ORIGIN muss eine Loopback-Adresse sein. Spiele- und Portalpfade sollen im Browser dieselbe Origin teilen.
+- PORT ist standardmäßig 3000; HOST standardmäßig 127.0.0.1. Die bestehende Server-Passwort-Abfrage bleibt erhalten.
+
+## Schnittstellen
+- HTML-GET leitet das eingehende Cookie an GET /api/auth/session weiter und reicht dessen Set-Cookie an den Browser durch. HTML bleibt im Integrationsbetrieb uncached.
+- Neon validiert den Browser-Cookie serverseitig beim WebSocket-Upgrade über GET /api/internal/identity mit Bearer PORTAL_INTERNAL_TOKEN. Antwort: id, name, kind (guest/account). Ohne gültige Identität wird der Upgrade nicht zugelassen.
+- Die Neon-SQLite-Datenbank weist der verifizierten Portal-ID dauerhaft ein eigenes Profil zu. Das Browserfeld ist kein Identitätsnachweis. Browser erhält für diese Profile kein separates Neon-Resume-Token.
+- window.gridGame.game = neon-strike; currentRoom() liefert den öffentlichen, wartenden Lobbycode oder null; joinRoom(code) bestätigt den Beitritt erst nach Serverantwort.
+- Das gemeinsame Portal-Overlay verarbeitet portalRoom. Neon akzeptiert nur öffentliche wartende Lobbys mit verbundenem Host und normaler Spieler-Kapazität. Keine privaten Einladungen und kein stiller Wechsel in Zuschauerplätze. Normale Neon-Codes (außerhalb des Overlay-Protokolls) behalten ihr bisheriges Verhalten.
+- F1 ist für das gemeinsame Overlay reserviert; Z bzw. Y bleibt die BR-Wandtaste.
