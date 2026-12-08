@@ -13,3 +13,8 @@
 - window.gridGame.game = neon-strike; currentRoom() liefert den öffentlichen, wartenden Lobbycode oder null; joinRoom(code) bestätigt den Beitritt erst nach Serverantwort.
 - Das gemeinsame Portal-Overlay verarbeitet portalRoom. Neon akzeptiert nur öffentliche wartende Lobbys mit verbundenem Host und normaler Spieler-Kapazität. Keine privaten Einladungen und kein stiller Wechsel in Zuschauerplätze. Normale Neon-Codes (außerhalb des Overlay-Protokolls) behalten ihr bisheriges Verhalten.
 - F1 ist für das gemeinsame Overlay reserviert; Z bzw. Y bleibt die BR-Wandtaste.
+## Spiel-Einstellungen und lokale Prüfung
+
+Mausempfindlichkeit und Spielton werden auf diesem Browser je servergeprüftem Portal-Profil gespeichert. Ohne ein solches Profil verwendet das Spiel getrennte lokale Einstellungen. Grafik und Anzeige bleiben gerätebezogen; keine Cloud-Synchronisierung der Spiel-Einstellungen.
+
+Nach bun run build kann der optionale WebGPU-Browsertest mit bun tools/viewmodel-browser.ts <Chromium- oder Brave-Pfad> gestartet werden. Er nutzt nur einen privaten Loopback-Server und prüft das Waffenmodell im Leerlauf, die Schusseffekte sowie die Pause-Einstellungen.

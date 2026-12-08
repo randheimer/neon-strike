@@ -131,7 +131,7 @@ export function startServer(options:Partial<ServerConfig>={}) {
     const old=p.socket;
     p.socket=ws;p.expiresAt=Infinity;ws.data.id=p.id;
     if(old&&old!==ws)old.close(1008,'Sitzung übernommen');
-    safeSend(ws,{type:'welcome',id:p.id,token:issued.token,profile:p.profile,tickRate:cfg.tickRate,snapshotRate:cfg.snapshotRate});
+    safeSend(ws,{type:'welcome',id:p.id,token:issued.token,portalProfile:!!portal,profile:p.profile,tickRate:cfg.tickRate,snapshotRate:cfg.snapshotRate});
     const r=p.room?rooms.get(p.room):undefined;
     if(r){
       castLobby(r);

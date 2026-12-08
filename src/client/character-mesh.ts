@@ -240,6 +240,7 @@ export async function makeCharacterRenderer(device:GPUDevice, module:GPUShaderMo
       }
       return true;
     },
+    hasViewModels(){return viewModels.length>0;},
     upload(){if(count)device.queue.writeBuffer(poseBuffer,0,data.subarray(0,count*stride/4));},
     draw(pass:GPURenderPassEncoder,camera:GPUBindGroup,isShadow=false,firstPerson=false){
       const draws=firstPerson?viewModels:pending;
