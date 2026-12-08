@@ -1,3 +1,4 @@
+import {defaultGameplay,getGameplaySettings,sensitivity as normalizeSensitivity,setGameplaySettings} from './gameplay-settings';
 // Compatibility types for the dynamic, imported single-file browser game.
 // The shared catalog and real-time networking have their own strict types.
 type LegacyValue = any;
@@ -470,6 +471,7 @@ struct SkyOut{@builtin(position) pos:vec4<f32>,@location(0) uv:vec2<f32>};
           phase = 1;
         }
       },
+      captureViewModelCamera: capture,
       drawArrays() {
         capture();
         if ((u as LegacyValue).uSlope === 2) {
@@ -605,6 +607,7 @@ struct SkyOut{@builtin(position) pos:vec4<f32>,@location(0) uv:vec2<f32>};
         let target = ctx.getCurrentTexture().createView();
         function pass(i: LegacyValue) {
           let p = enc.beginRenderPass({
+            label: i ? "first-person-viewmodel" : "world",
             colorAttachments: [
               {
                 view: target,
@@ -634,7 +637,7 @@ struct SkyOut{@builtin(position) pos:vec4<f32>,@location(0) uv:vec2<f32>};
           p.end();
         }
         pass(0);
-        if (b.length) pass(1);
+        if (b.length || characterRenderer?.hasViewModels()) pass(1);
         dev.queue.submit([enc.finish()]);
       },
     };
@@ -709,6 +712,33 @@ struct SkyOut{@builtin(position) pos:vec4<f32>,@location(0) uv:vec2<f32>};
   try {
     best = +localStorage.getItem("neon-strike-3d-best")! || 0;
   } catch (e: LegacyValue) {}
+  let settingsProfile:string|undefined;
+  let pauseSettingsOpen=false;
+  function switchGameplaySettings(id?:string){
+    settingsProfile=id;
+    let value={sensitivity:Number(defaultGameplay.sensitivity),sound:Boolean(defaultGameplay.sound)};
+    try{value=getGameplaySettings(localStorage,id);}catch{}
+    sound=value.sound;
+    sens=value.sensitivity;
+    syncGameplaySettings();
+  }
+  function saveGameplaySettings(){
+    try{setGameplaySettings(localStorage,{sensitivity:sens,sound},settingsProfile);}catch{}
+  }
+  function syncGameplaySettings(){
+    const slider=document.querySelector<HTMLInputElement>('#sense');
+    if(slider&&Number(slider.value)!==sens)slider.value=String(sens);
+    const out=$('senseValue');
+    if(out)out.textContent=sens.toLocaleString('de-DE',{minimumFractionDigits:1,maximumFractionDigits:1})+'×';
+    const button=document.querySelector<HTMLElement>('#menu [data-act="sound"]');
+    if(button){
+      button.setAttribute('aria-pressed',String(sound));
+      const badge=button.querySelector('[data-sound-value]');
+      if(badge)badge.textContent=sound?'An':'Aus';
+      else button.textContent='Sound: '+(sound?'AN':'AUS');
+    }
+  }
+  switchGameplaySettings();
   let homePage = "home";
   function menu(kind: LegacyValue) {
     closeWheel(false);
@@ -743,6 +773,14 @@ struct SkyOut{@builtin(position) pos:vec4<f32>,@location(0) uv:vec2<f32>};
           : "Eliminierungen: " + kills + " · Punkte: " + score + " · " + m.name;
     let header = `<header class="menuhead"><div class="brand"><i class="brandmark"></i> NEON STRIKE <span>ARENA</span></div><div class="headright"><span><i class="online"></i>${online.joinedGame ? "Server · Mehrspieler" : "Einzel- und Mehrspieler"}</span><button data-act="${kind === "menu" ? "help" : "menu"}">${kind === "menu" ? "Steuerung" : "Hauptmenü"}</button></div></header>`;
     let settings = `<div class="setting"><label for="sense">Maus</label><input id="sense" type="range" min="0.3" max="2.5" step="0.1" value="${sens}"><button data-act="sound">Sound: ${sound ? "AN" : "AUS"}</button>${graphicsSettings()}</div><div id="error" class="small"></div>`;
+    if(kind==='pause'){
+      settings='<details id="pauseSettings" class="pauseSettings"'+(pauseSettingsOpen?' open':'')+'>'
+        + '<summary>Einstellungen <span>Maus, Ton und Anzeige</span></summary>'
+        + '<div class="pauseSettingsBody">'
+        + '<div class="pauseSettingRow"><div class="pauseSettingText"><label for="sense">Mausempfindlichkeit</label><small>Reaktion beim Umsehen</small></div><div class="pauseRange"><input id="sense" type="range" min="0.3" max="2.5" step="0.1" value="'+sens+'" aria-describedby="senseValue"><output id="senseValue" for="sense"></output></div></div>'
+        + '<div class="pauseSettingRow"><div class="pauseSettingText"><strong>Spielton</strong><small>Effekte und Umgebung</small></div><button type="button" aria-pressed="'+sound+'" data-act="sound" aria-label="Spielton"><span data-sound-value></span></button></div>'
+        + '<div class="pauseSettingRow"><div class="pauseSettingText"><strong>Grafik und Anzeige</strong><small>Renderer, Auflösung und FPS</small></div>'+graphicsSettings()+'</div></div></details><div id="error" class="small" role="status"></div>';
+    }
     let footer = `<footer class="menufoot"><span>NEON STRIKE ARENA &nbsp; / &nbsp; BUN EDITION / ROYALE 100</span><span>Persönlicher Rekord &nbsp; <strong style="color:#e2dfd8">${best.toLocaleString("de-DE")}</strong></span></footer>`;
     let selection = `<div class="matchset"><label>Spielmodus<select id="modeSelect"><option value="royale" ${matchType === "royale" ? "selected" : ""}>Battle Royale · 100 Teilnehmer</option><option value="gun" ${matchType === "gun" ? "selected" : ""}>Gun Game · 60 Eliminierungen</option><option value="survival" ${matchType === "survival" ? "selected" : ""}>Survival · Bosskämpfe & Loot</option><option value="elimination" ${matchType === "elimination" ? "selected" : ""}>Elimination · Alle Bots besiegen</option><option value="timed" ${matchType === "timed" ? "selected" : ""}>Blitz · 3 Minuten / 35 Kills</option><option value="boss" ${matchType === "boss" ? "selected" : ""}>Boss Rush · 3 Omega-Bosse</option></select></label><label>${matchType === "royale" ? "Teilnehmer" : "Gegner"}<select id="botSelect" ${matchType === "royale" ? "disabled" : ""}>${matchType === "royale" ? '<option value="99">100 (Du + 99 Bots)</option>' : [6, 10, 16, 24, 32, 40].map((n) => `<option value="${n}" ${botCount === n ? "selected" : ""}>${n} Bots</option>`).join("")}</select></label><label>Schwierigkeit<select id="diffSelect">${["Entspannt", "Normal", "Schwer"].map((n, i) => `<option value="${i}" ${difficulty === i ? "selected" : ""}>${n}</option>`).join("")}</select></label></div>`;
     $("menu").innerHTML =
@@ -770,8 +808,15 @@ struct SkyOut{@builtin(position) pos:vec4<f32>,@location(0) uv:vec2<f32>};
     if (kind === "menu" && homePage === "controls")
       mountKeys($("keySettingsMount") as LegacyValue);
     const sensitivity = $("sense");
+    const disclosure=document.querySelector<HTMLDetailsElement>('#pauseSettings');
+    if(disclosure)disclosure.addEventListener('toggle',()=>{pauseSettingsOpen=disclosure.open;});
+    syncGameplaySettings();
     if (sensitivity)
-      sensitivity.oninput = (e) => (sens = +(e.target! as LegacyValue).value);
+      sensitivity.oninput = (e) => {
+        sens=normalizeSensitivity(Number((e.currentTarget as HTMLInputElement).value));
+        syncGameplaySettings();
+        saveGameplaySettings();
+      };
     if (kind === "menu") {
       if (homePage === "online")
         online.mount(
@@ -2533,7 +2578,8 @@ struct SkyOut{@builtin(position) pos:vec4<f32>,@location(0) uv:vec2<f32>};
     } else if (a === "resume") resume();
     else if (a === "sound") {
       sound = !sound;
-      e.target.textContent = "Sound: " + (sound ? "AN" : "AUS");
+      syncGameplaySettings();
+      saveGameplaySettings();
     } else if (a === "graphics") graphicsMenu();
     else if (a === "graphicsBack") menu(settingsFrom);
     else if (a === "gfxRestart") {
@@ -4113,6 +4159,8 @@ struct SkyOut{@builtin(position) pos:vec4<f32>,@location(0) uv:vec2<f32>};
         perspective(Math.PI / 2.65, w / h, 0.05, 110),
       );
       gl.uniform3f(U.uEye, 0, 0, 0);
+      // Loaded meshes need this camera even when no fallback boxes or shot flash are drawn.
+      gl.captureViewModelCamera?.();
       if (maps[mapIndex].royale && br?.phase === "ground" && br.pickaxe)
         pickaxeModel();
       else if (

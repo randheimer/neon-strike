@@ -10,7 +10,7 @@ export type Score = { id: number; name?: string; kills?: number; score?: number;
 export type MatchResult = { winner?: number; scores?: Score[] };
 type LobbyChange = { map?: number; mode?: string; teams?: number };
 type Wire =
-  | { type: 'welcome'; id: number; token: string|null; tickRate: number; snapshotRate?: number; profile?: {name: string; matches?:number; wins?:number; kills?:number; score?:number} }
+  | { type: 'welcome'; id: number; token: string|null; tickRate: number; snapshotRate?: number; portalProfile?:boolean; profile?: {id?:string;name: string; matches?:number; wins?:number; kills?:number; score?:number} }
   | { type: 'lobby'; room: Room | null }
   | { type: 'portalJoinResult'; code:string; ok:boolean; message?:string }
   | { type: 'rooms'; rooms: Room[] }
@@ -56,6 +56,7 @@ export class Online {
   page: OnlinePage = 'network';
   lastError = '';
   joinedGame = false;
+  portalProfileId?:string;
   tickRate = 30;
   snapshotRate = 15;
   profile?: {name:string;matches?:number;wins?:number;kills?:number;score?:number};
@@ -198,7 +199,7 @@ export class Online {
   private handle(wire: Wire) {
     switch(wire.type) {
       case 'welcome':
-        this.id=wire.id; this.token=wire.token??undefined;if(wire.token)storage('ns-online-profile-'+this.name,wire.token); this.tickRate=wire.tickRate;this.snapshotRate=wire.snapshotRate??15;this.profile=wire.profile; this.state='online';
+        this.id=wire.id; this.token=wire.token??undefined;if(wire.token)storage('ns-online-profile-'+this.name,wire.token); this.tickRate=wire.tickRate;this.snapshotRate=wire.snapshotRate??15;this.profile=wire.profile; this.portalProfileId=wire.portalProfile?wire.profile?.id:undefined; this.state='online';
         storage('ns-online-name',this.name);
         this.pingAt=0;this.lateStreak=0; this.retries=0; this.lastError='';
         this.rooms=[]; this.roomsState='loading';

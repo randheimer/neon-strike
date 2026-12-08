@@ -34,3 +34,21 @@
 /* Keep the network status clear of the centered match score. */
 #hud .ns-online-info{top:12px;right:12px;max-width:min(330px,calc(50vw - 184px));line-height:1.45;font-variant-numeric:tabular-nums}
 @media (max-width:760px){#hud .ns-online-info{top:auto;bottom:15px;right:50%;transform:translateX(50%);width:max-content;max-width:calc(100vw - 48px);text-align:center}}
+
+/* Accessible pause settings disclosure, kept separate from the match actions. */
+.pauseSettings{margin-top:1.15rem;max-width:42rem;border:1px solid #ffffff25;border-radius:.75rem;background:#111822ed;color:#f2efe9;text-align:left}
+.pauseSettings summary{cursor:pointer;padding:.85rem 1rem;font-weight:700;line-height:1.4}
+.pauseSettings summary span{margin-left:.5rem;color:#bac4ce;font-weight:400;font-size:.81rem}
+.pauseSettingsBody{padding:0 1rem .5rem}
+.pauseSettingRow{display:flex;align-items:center;gap:.75rem;padding:.7rem 0;border-top:1px solid #ffffff24}
+.pauseSettingText{flex:1;min-width:9rem}
+.pauseSettingText label,.pauseSettingText strong{display:block;color:#f2efe9;font-size:.94rem;font-weight:700}
+.pauseSettingText small{display:block;color:#bac4ce;font-size:.8rem;margin-top:.18rem}
+.pauseRange{display:flex;align-items:center;gap:.55rem;flex:0 1 15rem}
+.pauseRange input{min-width:0;width:100%;accent-color:#58d4ba}
+.pauseRange output{min-width:3rem;padding:.24rem;color:#f2efe9;text-align:center;font-variant-numeric:tabular-nums}
+.pauseSettingRow button{min-height:44px}
+.pauseSettingRow button[aria-pressed=true]{border-color:#58d4ba}
+.pauseSettingRow .rendererTag{display:none}
+.pauseSettings :focus-visible{outline:2px solid #58d4ba;outline-offset:3px}
+@media(max-width:480px){.pauseSettingRow{flex-wrap:wrap}.pauseRange{flex:1 0 100%}}
