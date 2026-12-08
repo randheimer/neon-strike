@@ -45,6 +45,7 @@ import {
   tileHeights,
 } from "../shared/catalog";
 import { gameKey, mountKeys } from "./keys";
+import { weaponVisuals, visualPalette } from "./weapon-visuals";
 import { Online } from "./online";
 import { LocalMotionHistory, PoseBuffer, SnapshotClock, stepLocalMotion } from "./online-motion";
 import { landing } from "./home";
@@ -3859,179 +3860,30 @@ struct SkyOut{@builtin(position) pos:vec4<f32>,@location(0) uv:vec2<f32>};
     m!.stroke();
   }
   function gun() {
-    let p = player,
-      k = p.weapon,
-      bob = p.bob || 0,
-      recoil = p.recoil || 0,
-      reload = p.reload
-        ? Math.sin((p.reload / weapons[k].reload) * Math.PI) * 0.34
-        : 0;
-    const sway = (p.bob || 0) * (aim ? 0.12 : 0.6);
-    let x = (aim ? 0 : 0.31) + sway,
-      y =
-        (aim ? -0.16 : -0.32) +
-        bob * (aim ? 0.3 : 1) -
-        reload -
-        (p.sprint ? 0.13 : 0),
+    const p = player, k = p.weapon, v = weaponVisuals[k];
+    if (!v) return;
+    const bob = p.bob || 0, recoil = p.recoil || 0;
+    const reload = p.reload ? Math.sin((p.reload / weapons[k].reload) * Math.PI) : 0;
+    const sway = bob * (aim ? 0.12 : 0.6);
+    const x = (aim ? 0 : 0.31) + sway,
+      y = (aim ? -0.16 : -0.32) + bob * (aim ? 0.3 : 1) - reload * 0.34 - (p.sprint ? 0.13 : 0),
       z = -0.78 + recoil;
-    let dark = [0.075, 0.085, 0.095],
-      steel = [0.25, 0.27, 0.29],
-      edge = [0.42, 0.44, 0.45],
-      poly = [0.13, 0.14, 0.15],
-      skin = [0.23, 0.25, 0.23],
-      glove = [0.16, 0.18, 0.17],
-      tan = [0.33, 0.29, 0.21];
-    function part(
-      dx: number,
-      dy: number,
-      dz: number,
-      w: number,
-      h: number,
-      d: LegacyValue,
-      c: LegacyValue,
-      rot = 0,
-      g = 0,
-    ) {
-      box(
-        x + dx * 0.84,
-        y + dy * 0.84,
-        z + dz * 0.84,
-        w * 0.84,
-        h * 0.84,
-        d * 0.84,
-        c,
-        rot,
-        g,
-      );
-    }
-    let model = weapons[k].model,
-      pistol = k === 4 || model === "pistol" || model === "revolver",
-      long = k === 3 || model === "sniper",
-      shot = k === 2 || model === "auto",
-      smg = k === 1 || model === "pdw";
-    let body = model === "lmg" ? 0.83 : pistol ? 0.39 : smg ? 0.53 : 0.63;
-    let length =
-      model === "revolver"
-        ? 0.36
-        : model === "sniper"
-          ? 0.96
-          : pistol
-            ? 0.19
-            : smg
-              ? 0.3
-              : long
-                ? 0.76
-                : shot
-                  ? 0.65
-                  : 0.52;
-    // Layered stylized surface silhouette, with subdued material contrast.
-    part(0, 0, 0, 0.18, 0.16, body, dark);
-    part(0, 0.045, 0, 0.165, 0.12, body * 0.96, poly);
-    for (const side of [-1, 1]) {
-      part(side * 0.092, 0.012, 0, 0.012, 0.07, body * 0.85, steel);
-      part(side * 0.083, -0.048, body * 0.22, 0.022, 0.045, body * 0.25, poly);
-    }
-    part(0, 0.065, -0.015, 0.17, 0.1, body * 0.98, steel);
-    part(0, 0.116, 0, 0.145, 0.035, body * 0.96, edge);
-    part(0, -0.105, 0.12, 0.11, 0.21, 0.16, poly);
-    part(0.09, -0.17, 0.2, 0.18, 0.2, 0.25, glove);
-    part(0.12, -0.2, 0.34, 0.19, 0.17, 0.34, skin);
-    part(0.11, -0.17, 0.25, 0.20, 0.055, 0.13, poly);
-    part(0.12, -0.10, 0.17, 0.10, 0.055, 0.13, glove);
-    part(0, -0.075, 0.015, 0.15, 0.035, 0.18, steel);
-    if (!pistol) {
-      part(0, -0.16, -0.09, 0.135, 0.23, 0.19, poly);
-      part(0, -0.255, -0.065, 0.145, 0.06, 0.2, steel);
-      part(0, 0, 0.42, 0.12, 0.13, 0.3, poly);
-      part(0, -0.025, 0.57, 0.17, 0.23, 0.06, poly);
-      part(
-        0,
-        0.015,
-        -0.36,
-        shot ? 0.19 : 0.165,
-        0.15,
-        smg ? 0.24 : 0.36,
-        shot ? tan : dark,
-      );
-      for (let i = 0; i < 5; i++) {
-        part(0, 0.087, -0.21 - i * 0.054, 0.155, 0.018, 0.022, edge);
-        part(0.087, 0.012, -0.21 - i * 0.054, 0.014, 0.028, 0.026, steel);
-      }
-      part(-0.12, -0.1, -0.31, 0.16, 0.17, 0.26, glove);
-      part(-0.19, -0.16, -0.13, 0.18, 0.17, 0.32, skin);
-      part(-0.12, -0.07, -0.36, 0.12, 0.07, 0.17, glove);
-      part(-0.17, -0.15, -0.20, 0.19, 0.055, 0.10, poly);
-    } else {
-      for (let i = 0; i < 5; i++)
-        part(0.092, 0.075, 0.09 + i * 0.027, 0.012, 0.075, 0.011, dark);
-      part(-0.07, -0.16, 0.1, 0.14, 0.18, 0.18, glove);
-    }
-    part(0, 0.023, -body / 2 - length / 2, 0.073, 0.073, length, steel);
-    part(0, 0.023, -body / 2 - length + 0.035, 0.1, 0.1, 0.11, dark);
-    part(
-      0,
-      0.023,
-      -body / 2 - length - 0.018,
-      0.055,
-      0.055,
-      0.018,
-      [0.02, 0.024, 0.027],
-    );
-    if (long) {
-      part(0, 0.19, -0.07, 0.15, 0.14, 0.29, dark);
-      part(0, 0.19, -0.23, 0.19, 0.19, 0.08, steel);
-      part(0, 0.19, 0.095, 0.15, 0.15, 0.065, steel);
-      part(0, 0.19, 0.13, 0.1, 0.1, 0.02, [0.13, 0.38, 0.43], 0, 0.6);
-      part(0, 0.28, -0.06, 0.08, 0.05, 0.09, poly);
-    } else {
-      part(-0.045, 0.15, 0.1, 0.026, 0.067, 0.05, dark);
-      part(0.045, 0.15, 0.1, 0.026, 0.067, 0.05, dark);
-      part(0, 0.137, -body / 2 - 0.04, 0.028, 0.064, 0.035, dark);
-      part(
-        0,
-        0.168,
-        -body / 2 - 0.04,
-        0.018,
-        0.018,
-        0.022,
-        [0.75, 0.83, 0.5],
-        0,
-        0.8,
-      );
-    }
-    if (model === "lmg") {
-      part(0, -0.22, -0.13, 0.25, 0.24, 0.31, poly);
-      part(0.12, 0.07, -0.03, 0.12, 0.08, 0.23, tan);
-    }
-    if (model === "revolver") {
-      part(0, 0.01, -0.015, 0.23, 0.22, 0.21, edge);
-      part(0, 0.05, -0.16, 0.19, 0.15, 0.2, steel);
-    }
-    if (model === "auto") part(0, -0.12, -0.38, 0.13, 0.12, 0.36, steel);
-    if (model === "pdw") part(0, -0.2, -0.06, 0.12, 0.29, 0.12, edge);
+    const part = (dx: number, dy: number, dz: number, w: number, h: number, d: number, c: LegacyValue, glow = 0) =>
+      box(x + dx * .84, y + dy * .84, z + dz * .84, w * .84, h * .84, d * .84, c, 0, glow);
+    for (const [px, py, pz, w, h, d, material] of v.parts)
+      part(px, py, pz, w, h, d, visualPalette[material]);
+    // Hands follow the same view transform and remain attached during movement.
+    const glove = [0.13, .15, .14], sleeve = [.23, .25, .23], pad = [.20, .22, .21];
+    part(.09, -.16, .19, .17, .18, .22, glove);
+    part(.14, -.21, .35, .18, .17, .34, sleeve);
+    part(.10, -.10, .15, .11, .06, .13, pad);
+    const supportZ = v.hold + reload * .15;
+    part(-.09, -.12 - reload * .09, supportZ, .17, .15, .22, glove);
+    part(-.16, -.19 - reload * .09, supportZ + .18, .18, .16, .32, sleeve);
+    part(-.13, -.09 - reload * .09, supportZ, .09, .07, .16, pad);
     if (p.muzzle > 0) {
-      part(
-        0,
-        0.02,
-        -body / 2 - length - 0.12,
-        0.15,
-        0.15,
-        0.25,
-        [1, 0.65, 0.23],
-        0,
-        1,
-      );
-      part(
-        0,
-        0.02,
-        -body / 2 - length - 0.21,
-        0.065,
-        0.065,
-        0.28,
-        [1, 0.95, 0.75],
-        0,
-        1,
-      );
+      part(0, .035, v.tip - .12, .15, .15, .25, [1, .65, .23], 1);
+      part(0, .035, v.tip - .21, .065, .065, .28, [1, .95, .75], 1);
     }
   }
   function render() {
