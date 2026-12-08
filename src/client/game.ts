@@ -2109,47 +2109,80 @@ struct SkyOut{@builtin(position) pos:vec4<f32>,@location(0) uv:vec2<f32>};
     player.hp = Math.max(0, player.hp - (n - a));
   }
 
+  // Local render state, not replicated or used by the game simulation.
+  const actorMotion = new WeakMap<object, { x: number; z: number; at: number; gait: number; blend: number; yaw: number }>();
   function robot(e: LegacyValue) {
-    let s = e.type.scale,
-      ang = e.yaw ?? Math.atan2(player.x - e.x, player.z - e.z),
-      walk = Math.sin(elapsed * 8 + e.phase) * 0.18,
-      shade = e.hurt > 0 ? [1, 0.9, 0.8] : [0.39, 0.4, 0.37],
-      col = e.type.color;
-    function part(
-      x: number,
-      y: number,
-      z: number,
-      w: number,
-      h: number,
-      d: LegacyValue,
-      c: LegacyValue,
-      glow = 0,
-    ) {
-      let co = Math.cos(ang),
-        si = Math.sin(ang);
-      box(
-        e.x + (co * x + si * z) * s,
-        y * s + (e.floor || 0),
-        e.z + (-si * x + co * z) * s,
-        w * s,
-        h * s,
-        d * s,
-        c,
-        ang,
-        glow,
-      );
+    const s = e.type.scale, col = e.type.color;
+    const targetYaw = e.yaw ?? Math.atan2(player.x - e.x, player.z - e.z);
+    const now = performance.now();
+    let m = actorMotion.get(e);
+    if (!m) {
+      m = { x: e.x, z: e.z, at: now, gait: e.phase || 0, blend: 0, yaw: targetYaw };
+      actorMotion.set(e, m);
     }
-    part(0, 0.99, 0, 0.65, 0.63, 0.38, shade);
-    part(0, 1.52, 0, 0.5, 0.4, 0.42, palette.dark);
-    part(0, 1.56, 0.225, 0.38, 0.085, 0.035, col, 0.25);
-    part(0, 1.04, 0.21, 0.23, 0.22, 0.04, col, 0.08);
-    part(0, 0.88, 0.22, 0.42, 0.13, 0.08, palette.dark);
-    part(0.43, 0.88, 0.28, 0.18, 0.2, 0.5, [0.1, 0.12, 0.15]);
-    part(0.43, 0.9, 0.58, 0.08, 0.08, 0.18, [0.27, 0.31, 0.34]);
-    for (let i of [-1, 1]) {
-      part(i * 0.42, 0.97, 0, 0.2, 0.55, 0.24, shade);
-      part(i * 0.18, 0.36, i * walk, 0.24, 0.64, 0.27, palette.dark);
-      part(i * 0.18, 0.1, i * walk + 0.08, 0.28, 0.18, 0.38, shade);
+    const dt = Math.min(0.1, Math.max(0, (now - m.at) / 1000));
+    const travel = Math.hypot(e.x - m.x, e.z - m.z);
+    if (dt > 0) {
+      const grounded = e.airV === undefined && (e.state === undefined || e.state === "ground" || e.state === "landed");
+      const moving = travel < 3 && grounded;
+      m.blend += ((moving ? Math.min(1, travel / dt / 2.4) : 0) - m.blend) * Math.min(1, dt * 13);
+      if (moving) m.gait = (m.gait + travel * 7.5 / s) % (Math.PI * 2);
+      m.yaw += Math.atan2(Math.sin(targetYaw - m.yaw), Math.cos(targetYaw - m.yaw)) * Math.min(1, dt * 18);
+    }
+    m.x = e.x; m.z = e.z; m.at = now;
+    const ang = m.yaw, co = Math.cos(ang), si = Math.sin(ang);
+    const near = !gl.isSoftware && Math.hypot(e.x - player.x, e.z - player.z) < 30;
+    const shade = e.hurt > 0 ? [0.85, 0.6, 0.45] : [0.32, 0.35, 0.32];
+    const fabric = [0.17, 0.20, 0.18], armor = [0.21, 0.24, 0.23];
+    const gloves = [0.11, 0.13, 0.12], metal = [0.13, 0.15, 0.17];
+    const bob = Math.abs(Math.sin(m.gait)) * 0.035 * m.blend;
+    function part(x: number, y: number, z: number, w: number, h: number, d: LegacyValue, c: LegacyValue, glow = 0) {
+      box(e.x + (co * x + si * z) * s, y * s + (e.floor || 0),
+        e.z + (-si * x + co * z) * s, w * s, h * s, d * s, c, ang, glow);
+    }
+    part(0, 0.78 + bob, 0, 0.43, 0.22, 0.31, fabric);
+    part(0, 1.09 + bob, 0, 0.54, 0.48, 0.33, shade);
+    part(0, 1.49 + bob, 0, 0.36, 0.33, 0.35, armor);
+    part(0, 1.51 + bob, 0.178, 0.30, 0.075, 0.045, col, 0.16);
+    if (near) {
+      part(0, 1.12 + bob, 0.16, 0.43, 0.36, 0.13, armor);
+      part(0, 0.88 + bob, 0.17, 0.45, 0.09, 0.09, gloves);
+      part(0, 1.64 + bob, -0.015, 0.29, 0.08, 0.31, shade);
+      part(0, 1.38 + bob, 0.09, 0.24, 0.10, 0.23, gloves);
+      part(0, 1.1 + bob, -0.20, 0.39, 0.39, 0.16, fabric);
+      for (const i of [-1, 1]) {
+        part(i * 0.13, 0.99 + bob, 0.24, 0.105, 0.17, 0.065, fabric);
+        part(i * 0.275, 1.25 + bob, 0, 0.16, 0.16, 0.26, armor);
+      }
+    }
+    // Arms and hands share the same held visual prop.
+    const carry = 1.13 + bob, sway = Math.sin(m.gait) * 0.025 * m.blend;
+    part(0.31, 1.14 + bob, 0.05, 0.17, 0.30, 0.20, fabric);
+    part(-0.31, 1.14 + bob, 0.09, 0.17, 0.30, 0.23, fabric);
+    part(0.25, carry - 0.11, 0.23 + sway, 0.16, 0.16, 0.28, shade);
+    part(-0.19, carry - 0.08, 0.35 + sway, 0.18, 0.15, 0.31, shade);
+    part(0.15, carry - 0.075, 0.34 + sway, 0.15, 0.15, 0.15, gloves);
+    part(-0.03, carry - 0.055, 0.52 + sway, 0.15, 0.13, 0.17, gloves);
+    part(0.12, carry, 0.39 + sway, 0.15, 0.15, 0.44, metal);
+    part(0.12, carry, 0.67 + sway, 0.10, 0.10, 0.18, metal);
+    if (near) {
+      part(0.12, carry + 0.07, 0.40 + sway, 0.13, 0.045, 0.43, [0.25, 0.27, 0.28]);
+      part(0.12, carry - 0.13, 0.41 + sway, 0.12, 0.19, 0.12, gloves);
+      part(0.12, carry + 0.13, 0.38 + sway, 0.09, 0.07, 0.12, armor);
+    }
+    // Distance-driven gait, rather than a constant clock animation.
+    for (const i of [-1, 1]) {
+      const step = Math.sin(m.gait) * i * m.blend;
+      const lift = Math.max(0, Math.cos(m.gait) * i) * m.blend * 0.12;
+      const stride = step * 0.20;
+      if (near) {
+        part(i * 0.15, 0.60 + bob + lift * 0.4, stride * 0.40, 0.21, 0.33, 0.23, fabric);
+        part(i * 0.15, 0.31 + lift, stride * 0.80, 0.19, 0.32, 0.21, fabric);
+        part(i * 0.15, 0.43 + lift, stride * 0.65 + 0.10, 0.19, 0.15, 0.07, armor);
+      } else {
+        part(i * 0.15, 0.43 + lift, stride * 0.65, 0.21, 0.60, 0.23, fabric);
+      }
+      part(i * 0.15, 0.085 + lift, stride + 0.055, 0.23, 0.17, 0.32, gloves);
     }
     if (e.boss) {
       part(0, 1.04, -0.2, 0.78, 0.85, 0.23, [0.16, 0.17, 0.18]);
@@ -3833,7 +3866,8 @@ struct SkyOut{@builtin(position) pos:vec4<f32>,@location(0) uv:vec2<f32>};
       reload = p.reload
         ? Math.sin((p.reload / weapons[k].reload) * Math.PI) * 0.34
         : 0;
-    let x = aim ? 0 : 0.31,
+    const sway = (p.bob || 0) * (aim ? 0.12 : 0.6);
+    let x = (aim ? 0 : 0.31) + sway,
       y =
         (aim ? -0.16 : -0.32) +
         bob * (aim ? 0.3 : 1) -
@@ -3844,7 +3878,7 @@ struct SkyOut{@builtin(position) pos:vec4<f32>,@location(0) uv:vec2<f32>};
       steel = [0.25, 0.27, 0.29],
       edge = [0.42, 0.44, 0.45],
       poly = [0.13, 0.14, 0.15],
-      skin = [0.48, 0.36, 0.27],
+      skin = [0.23, 0.25, 0.23],
       glove = [0.16, 0.18, 0.17],
       tan = [0.33, 0.29, 0.21];
     function part(
@@ -3890,12 +3924,20 @@ struct SkyOut{@builtin(position) pos:vec4<f32>,@location(0) uv:vec2<f32>};
                 : shot
                   ? 0.65
                   : 0.52;
+    // Layered stylized surface silhouette, with subdued material contrast.
     part(0, 0, 0, 0.18, 0.16, body, dark);
+    part(0, 0.045, 0, 0.165, 0.12, body * 0.96, poly);
+    for (const side of [-1, 1]) {
+      part(side * 0.092, 0.012, 0, 0.012, 0.07, body * 0.85, steel);
+      part(side * 0.083, -0.048, body * 0.22, 0.022, 0.045, body * 0.25, poly);
+    }
     part(0, 0.065, -0.015, 0.17, 0.1, body * 0.98, steel);
     part(0, 0.116, 0, 0.145, 0.035, body * 0.96, edge);
     part(0, -0.105, 0.12, 0.11, 0.21, 0.16, poly);
     part(0.09, -0.17, 0.2, 0.18, 0.2, 0.25, glove);
     part(0.12, -0.2, 0.34, 0.19, 0.17, 0.34, skin);
+    part(0.11, -0.17, 0.25, 0.20, 0.055, 0.13, poly);
+    part(0.12, -0.10, 0.17, 0.10, 0.055, 0.13, glove);
     part(0, -0.075, 0.015, 0.15, 0.035, 0.18, steel);
     if (!pistol) {
       part(0, -0.16, -0.09, 0.135, 0.23, 0.19, poly);
@@ -3917,6 +3959,8 @@ struct SkyOut{@builtin(position) pos:vec4<f32>,@location(0) uv:vec2<f32>};
       }
       part(-0.12, -0.1, -0.31, 0.16, 0.17, 0.26, glove);
       part(-0.19, -0.16, -0.13, 0.18, 0.17, 0.32, skin);
+      part(-0.12, -0.07, -0.36, 0.12, 0.07, 0.17, glove);
+      part(-0.17, -0.15, -0.20, 0.19, 0.055, 0.10, poly);
     } else {
       for (let i = 0; i < 5; i++)
         part(0.092, 0.075, 0.09 + i * 0.027, 0.012, 0.075, 0.011, dark);
