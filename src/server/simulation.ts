@@ -1,5 +1,6 @@
 import { findArenaSpawn } from '../shared/arena-revision';
 import { maps, weapons, terrain, mapGeometry, towns } from '../shared/catalog';
+import { characterHit, onlineActorHeight } from '../shared/character-hitbox';
 import { Buttons, type InputFrame, type NetEntity, type NetBuild, type NetLoot, type NetEvent, type Snapshot } from '../shared/protocol';
 
 export interface MatchSettings { map: number; mode: string; bots: number; humansOnly?: boolean; maxPlayers: number; teams?: 1|2|4; tickRate: number; seed?: number; difficulty?: number; headshotMultiplier?: number }
@@ -19,7 +20,7 @@ type SimEntity=NetEntity & {
 };
 interface Solid { id:number; x:number; z:number; w:number; d:number; h:number; base:number; mat?:string; slope?:number; axis?:string; hp:number; build?:NetBuild; owner?:number; placed?:number }
 interface Loot extends NetLoot { type?:'ammo'|'health'|'armor'|'rapid'|'insta'|'double'; expires?:number }
-interface Trace { tick:number; players:Map<number,{x:number;y:number;z:number;phase:Phase;generation:number}> }
+interface Trace { tick:number; players:Map<number,{x:number;y:number;z:number;yaw:number;phase:Phase;generation:number}> }
 interface Projectile { actor:number; x:number; y:number; z:number; vx:number; vy:number; vz:number; gravity:number; range:number; distance:number; damage:number; falloff:number; head:number; area:number; back:number }
 const emptyInput=():InputFrame=>({seq:0,buttons:0,yaw:0,pitch:0,weapon:-1,build:-1});
 const arenaBot=[{name:'Scout',hp:60,speed:3.3,points:100},{name:'Heavy',hp:145,speed:2,points:250},{name:'Ranger',hp:80,speed:2.6,points:175},{name:'Runner',hp:42,speed:4.7,points:125},{name:'Sentinel',hp:110,speed:2.9,points:200},{name:'OMEGA',hp:7200,speed:1.55,points:2500},{name:'Omega Guard',hp:165,speed:3.5,points:200}];
@@ -136,10 +137,10 @@ export class Simulation {
     }
     return h;
   }
-  private blocked(x:number,z:number,feet:number) {
-    if(Math.abs(x)>this.half-.57-RADIUS||Math.abs(z)>this.half-.57-RADIUS)return true;
-    for(const b of this.near(x,z))if(sphere(x,z,b,RADIUS)&&b.base<feet+HEIGHT-.015&&top(b,x,z)>feet+.035){
-      if(b.build?.kind===1&&b.build.edit===2&&Math.abs(b.w>b.d?x-b.x:z-b.z)<.58-RADIUS&&feet>=b.base-.08&&feet+HEIGHT<=b.base+2.35)continue;
+  private blocked(x:number,z:number,feet:number,height=HEIGHT,radius=RADIUS) {
+    if(Math.abs(x)>this.half-.57-radius||Math.abs(z)>this.half-.57-radius)return true;
+    for(const b of this.near(x,z,radius))if(sphere(x,z,b,radius)&&b.base<feet+height-.015&&top(b,x,z)>feet+.035){
+      if(b.build?.kind===1&&b.build.edit===2&&Math.abs(b.w>b.d?x-b.x:z-b.z)<.58-radius&&feet>=b.base-.08&&feet+height<=b.base+2.35)continue;
       return true
     }
     return false;
@@ -328,6 +329,7 @@ export class Simulation {
     }
   }
   private move(e:SimEntity, dx:number,dz:number,dt:number,jump:boolean) {
+    const height=onlineActorHeight(e.bot?e.botType:undefined), radius=e.bot?Math.max(.2,height*.14):RADIUS;
     let feet=e.y-EYE;
     const currFloor=this.floor(e.x,e.z,feet);
     if(jump&&Math.abs(currFloor-feet)<.07&&e.vy<=.02)e.vy=6.1;
@@ -337,14 +339,14 @@ export class Simulation {
         const x=e.x+(axis===0?dx/steps:0),z=e.z+(axis===1?dz/steps:0);
         const floor=this.floor(x,z,feet);
         if(floor>feet+STEP+.02)continue;
-        if(!this.blocked(x,z,Math.max(feet,floor))){e.x=x;e.z=z;if(floor>feet&&e.vy<=0)feet=floor}
+        if(!this.blocked(x,z,Math.max(feet,floor),height,radius)){e.x=x;e.z=z;if(floor>feet&&e.vy<=0)feet=floor}
       }
     }
     const old=feet;
     e.vy-=15*dt;
     feet+=e.vy*dt;
-    if(e.vy>0)for(const b of this.near(e.x,e.z)){
-      if(sphere(e.x,e.z,b,RADIUS)&&old+HEIGHT<=b.base+.025&&feet+HEIGHT>=b.base){feet=b.base-HEIGHT-.025;e.vy=0;break}
+    if(e.vy>0)for(const b of this.near(e.x,e.z,radius)){
+      if(sphere(e.x,e.z,b,radius)&&old+height<=b.base+.025&&feet+height>=b.base){feet=b.base-height-.025;e.vy=0;break}
     }
     const floor=this.floor(e.x,e.z,old,e.vy<=0?.035:0);
     if(e.vy<=0&&feet<=floor){feet=floor;e.vy=0}
@@ -541,11 +543,9 @@ export class Simulation {
     for(const e of cand){
       if(e.phase!=='ground'||!this.hostile(attacker,e))continue;
       const p=old?.get(e.id);const use=p?.phase==='ground'&&p.generation===e.generation?p:e;
-      const h=e.botType===5&&e.bot?2.45:HEIGHT, scale=h/HEIGHT;
-      const upper=uprightRay(o,d,use.x,use.y+.035*scale,use.z,.64*scale,.34*scale,.64*scale,distance);
-      const body=uprightRay(o,d,use.x,use.y-EYE+.64*scale,use.z,.68*scale,1.22*scale,.68*scale,distance);
-      const t=Math.min(upper,body);
-      if(t<distance){target=e;distance=t;head=upper<=body}
+      const kind=e.bot?e.botType:-1;
+      const hit=characterHit(o,d,use.x,use.y-EYE,use.z,Math.PI-use.yaw,onlineActorHeight(e.bot?kind:undefined),kind,distance);
+      if(hit.distance<distance){target=e;distance=hit.distance;head=hit.head}
     }
     return {target,distance,head};
   }
@@ -736,7 +736,7 @@ export class Simulation {
     for(const e of this.entities.values())if(e.phase==='ground')this.agents.add(e,e.x,e.x,e.z,e.z);
     const p=clamp((this.age-50)/330,0,1);
     if(this.royale){this.zone={x:200*p,z:-150*p,radius:2900*(1-p)**1.35+18*p}}
-    const history=new Map<number,{x:number;y:number;z:number;phase:Phase;generation:number}>();
+    const history=new Map<number,{x:number;y:number;z:number;yaw:number;phase:Phase;generation:number}>();
     for(const e of this.entities.values()){
       if(e.phase==='dead'){
         e.respawn-=dt;
@@ -754,7 +754,7 @@ export class Simulation {
       if(this.royale&&e.phase==='ground'&&Math.hypot(e.x-this.zone.x,e.z-this.zone.z)>this.zone.radius)this.damage(e,dt*(e.bot?1.3+p*6:2+p*8),undefined,true);
       if(!this.royale&&e.phase==='ground'&&(!e.bot||this.tick%8===e.id%8))this.takeLoot(e);
       e.mag=e.ammo[e.weapon];e.reserve=e.supplies[e.weapon];
-      history.set(e.id,{x:e.x,y:e.y,z:e.z,phase:e.phase,generation:e.generation});
+      history.set(e.id,{x:e.x,y:e.y,z:e.z,yaw:e.yaw,phase:e.phase,generation:e.generation});
     }
     this.projectiles(dt);
     this.history.push({tick:this.tick,players:history});if(this.history.length>Math.ceil(this.settings.tickRate*.16)+3)this.history.shift();

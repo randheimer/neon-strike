@@ -45,6 +45,9 @@ import {
   tileHeights,
 } from "../shared/catalog";
 import { gameKey, mountKeys } from "./keys";
+import { weaponVisuals, visualPalette } from "./weapon-visuals";
+import { characterWGSL, makeCharacterRenderer } from "./character-mesh";
+import { characterHit, onlineActorHeight } from "../shared/character-hitbox";
 import { Online } from "./online";
 import { LocalMotionHistory, PoseBuffer, SnapshotClock, stepLocalMotion } from "./online-motion";
 import { landing } from "./home";
@@ -326,6 +329,16 @@ struct SkyOut{@builtin(position) pos:vec4<f32>,@location(0) uv:vec2<f32>};
         depthCompare: "always",
       },
     });
+    const characterRenderer = await (async () => {
+      const actorModule = dev.createShaderModule({ code: gpuCode + characterWGSL });
+      const diagnostics = await actorModule.getCompilationInfo();
+      if (diagnostics.messages.some((m: GPUCompilationMessage) => m.type === "error"))
+        throw Error(diagnostics.messages.map((m: GPUCompilationMessage) => m.message).join("; "));
+      return makeCharacterRenderer(dev, actorModule, bgl, shadowLayout, fmt);
+    })().catch((error) => {
+      console.warn("Skeletal renderer unavailable; retaining legacy models", error);
+      return null;
+    });
     let ctx = cv.getContext("webgpu");
     if (!ctx) throw Error("Canvas WebGPU nicht verfügbar");
     ctx.configure({ device: dev, format: fmt, alphaMode: "opaque" });
@@ -408,6 +421,7 @@ struct SkyOut{@builtin(position) pos:vec4<f32>,@location(0) uv:vec2<f32>};
     const api: LegacyValue = {
       isGPU: true,
       isSoftware: false,
+      characterRenderer,
       ARRAY_BUFFER: 1,
       STATIC_DRAW: 2,
       FLOAT: 3,
@@ -449,6 +463,7 @@ struct SkyOut{@builtin(position) pos:vec4<f32>,@location(0) uv:vec2<f32>};
       clear(bits: LegacyValue) {
         if (bits & 16) {
           lists = [[], []];
+          characterRenderer?.reset();
           cams = [null, null];
           phase = 0;
         } else if (bits & 32) {
@@ -567,6 +582,7 @@ struct SkyOut{@builtin(position) pos:vec4<f32>,@location(0) uv:vec2<f32>};
         }
         dev.queue.writeBuffer(instance, 0, a);
         if (b.length) dev.queue.writeBuffer(instance, a.byteLength, b);
+        characterRenderer?.upload();
         let enc = dev.createCommandEncoder();
         let sp = enc.beginRenderPass({
           colorAttachments: [],
@@ -583,6 +599,7 @@ struct SkyOut{@builtin(position) pos:vec4<f32>,@location(0) uv:vec2<f32>};
           sp.setVertexBuffer(0, vertexBuffer);
           sp.setVertexBuffer(1, instance);
           sp.draw(36, a.length / 16);
+          characterRenderer?.draw(sp, shadowGroup, true);
         }
         sp.end();
         let target = ctx.getCurrentTexture().createView();
@@ -613,6 +630,7 @@ struct SkyOut{@builtin(position) pos:vec4<f32>,@location(0) uv:vec2<f32>};
           p.setVertexBuffer(0, vertexBuffer);
           p.setVertexBuffer(1, instance);
           p.draw(36, (i ? b : a).length / 16, 0, i ? a.length / 16 : 0);
+          characterRenderer?.draw(p, groups[i], false, !!i);
           p.end();
         }
         pass(0);
@@ -1897,6 +1915,7 @@ struct SkyOut{@builtin(position) pos:vec4<f32>,@location(0) uv:vec2<f32>};
     { name: "PRÄZISION", short: "Sniper / DMR", ids: [3, 7, 14] },
     { name: "SCHROTFLINTEN", short: "Shotgun", ids: [2, 8] },
     { name: "MASCHINENGEWEHRE", short: "LMG", ids: [6, 13] },
+    { name: "SPEZIALWAFFEN", short: "Spezial", ids: [15, 16, 17, 18, 19, 20] },
   ];
   let wheelCat = 0;
   let wheelLevel = 0;
@@ -1905,7 +1924,7 @@ struct SkyOut{@builtin(position) pos:vec4<f32>,@location(0) uv:vec2<f32>};
       c = categories.find((c) => c.ids.includes(id))!.short,
       short = c === "Pistole",
       long = c === "Sniper / DMR",
-      heavy = c === "LMG";
+      heavy = c === "LMG" || c === "Spezial";
     let end = short
       ? 91
       : long
@@ -2109,47 +2128,97 @@ struct SkyOut{@builtin(position) pos:vec4<f32>,@location(0) uv:vec2<f32>};
     player.hp = Math.max(0, player.hp - (n - a));
   }
 
+  // Local render state, not replicated or used by the game simulation.
+  let visualCorpses: LegacyValue[] = [];
+  const actorMotion = new WeakMap<object, { x: number; z: number; at: number; gait: number; blend: number; speed: number; yaw: number; aiming: boolean; aimChanged: number }>();
   function robot(e: LegacyValue) {
-    let s = e.type.scale,
-      ang = e.yaw ?? Math.atan2(player.x - e.x, player.z - e.z),
-      walk = Math.sin(elapsed * 8 + e.phase) * 0.18,
-      shade = e.hurt > 0 ? [1, 0.9, 0.8] : [0.39, 0.4, 0.37],
-      col = e.type.color;
-    function part(
-      x: number,
-      y: number,
-      z: number,
-      w: number,
-      h: number,
-      d: LegacyValue,
-      c: LegacyValue,
-      glow = 0,
-    ) {
-      let co = Math.cos(ang),
-        si = Math.sin(ang);
-      box(
-        e.x + (co * x + si * z) * s,
-        y * s + (e.floor || 0),
-        e.z + (-si * x + co * z) * s,
-        w * s,
-        h * s,
-        d * s,
-        c,
-        ang,
-        glow,
-      );
+    const s = e.type.scale, col = e.type.color;
+    const targetYaw = e.yaw ?? Math.atan2(player.x - e.x, player.z - e.z);
+    const now = performance.now();
+    let m = actorMotion.get(e);
+    if (!m) {
+      m = { x: e.x, z: e.z, at: now, gait: e.phase || 0, blend: 0, speed: 0, yaw: targetYaw, aiming: false, aimChanged: -Infinity };
+      actorMotion.set(e, m);
     }
-    part(0, 0.99, 0, 0.65, 0.63, 0.38, shade);
-    part(0, 1.52, 0, 0.5, 0.4, 0.42, palette.dark);
-    part(0, 1.56, 0.225, 0.38, 0.085, 0.035, col, 0.25);
-    part(0, 1.04, 0.21, 0.23, 0.22, 0.04, col, 0.08);
-    part(0, 0.88, 0.22, 0.42, 0.13, 0.08, palette.dark);
-    part(0.43, 0.88, 0.28, 0.18, 0.2, 0.5, [0.1, 0.12, 0.15]);
-    part(0.43, 0.9, 0.58, 0.08, 0.08, 0.18, [0.27, 0.31, 0.34]);
-    for (let i of [-1, 1]) {
-      part(i * 0.42, 0.97, 0, 0.2, 0.55, 0.24, shade);
-      part(i * 0.18, 0.36, i * walk, 0.24, 0.64, 0.27, palette.dark);
-      part(i * 0.18, 0.1, i * walk + 0.08, 0.28, 0.18, 0.38, shade);
+    const dt = Math.min(0.1, Math.max(0, (now - m.at) / 1000));
+    const travel = Math.hypot(e.x - m.x, e.z - m.z);
+    if (dt > 0) {
+      const grounded = e.airV === undefined && (e.state === undefined || e.state === "ground" || e.state === "landed");
+      const moving = travel < 3 && grounded;
+      m.speed += ((moving ? travel / dt : 0) - m.speed) * Math.min(1, dt * 13);
+      m.blend += ((moving ? Math.min(1, travel / dt / 2.4) : 0) - m.blend) * Math.min(1, dt * 13);
+      if (moving) m.gait = (m.gait + travel * 7.5 / s) % (Math.PI * 2);
+      m.yaw += Math.atan2(Math.sin(targetYaw - m.yaw), Math.cos(targetYaw - m.yaw)) * Math.min(1, dt * 18);
+    }
+    m.x = e.x; m.z = e.z; m.at = now;
+    const ang = m.yaw, co = Math.cos(ang), si = Math.sin(ang);
+    const near = !gl.isSoftware && Math.hypot(e.x - player.x, e.z - player.z) < 30;
+    const shade = e.hurt > 0 ? [0.85, 0.6, 0.45] : [0.32, 0.35, 0.32];
+    const fabric = [0.17, 0.20, 0.18], armor = [0.21, 0.24, 0.23];
+    const gloves = [0.11, 0.13, 0.12], metal = [0.13, 0.15, 0.17];
+    const bob = Math.abs(Math.sin(m.gait)) * 0.035 * m.blend;
+    function part(x: number, y: number, z: number, w: number, h: number, d: LegacyValue, c: LegacyValue, glow = 0) {
+      box(e.x + (co * x + si * z) * s, y * s + (e.floor || 0),
+        e.z + (-si * x + co * z) * s, w * s, h * s, d * s, c, ang, glow);
+    }
+    const typeIndex = types.indexOf(e.type);
+    const modelIndex = e.isPeerPlayer ? 0 : e.botType !== undefined ? e.botType + 1 : e.boss ? 6 : e.guard ? 7 : Math.max(0, typeIndex) + 1;
+    const airborne = e.airV !== undefined || (e.state && e.state !== "ground" && e.state !== "landed");
+    const aiming=e.aimUntil>now;
+    if(aiming!==m.aiming){m.aiming=aiming;m.aimChanged=now;}
+    const clip = e.corpse ? "Death" : airborne ? "Jump" : e.shotUntil > now ? "Shoot" :
+      e.reloadUntil > now ? "Reload" : (e.hurt > 0 || e.hitUntil > now) ? "Hit" :
+      m.speed > 4.0 ? (aiming ? "Aim_Walk" : "Run") :
+      m.speed > .20 ? (aiming ? "Aim_Walk" : "Walk") :
+      now-m.aimChanged<360 ? (aiming?"Aim_In":"Aim_Out") : aiming?"Aim_Hold":"Idle";
+    const rendered = near && !!gl.characterRenderer?.actor(
+      e, modelIndex, e.x, e.floor || 0, e.z, ang, e.modelHeight ?? 1.75*s, clip, dt, e.weapon ?? 0, e.isPeerPlayer ? e.type.color : undefined,
+    );
+    if (e.corpse) return;
+    if (!rendered) {
+    part(0, 0.78 + bob, 0, 0.43, 0.22, 0.31, fabric);
+    part(0, 1.09 + bob, 0, 0.54, 0.48, 0.33, shade);
+    part(0, 1.49 + bob, 0, 0.36, 0.33, 0.35, armor);
+    part(0, 1.51 + bob, 0.178, 0.30, 0.075, 0.045, col, 0.16);
+    if (near) {
+      part(0, 1.12 + bob, 0.16, 0.43, 0.36, 0.13, armor);
+      part(0, 0.88 + bob, 0.17, 0.45, 0.09, 0.09, gloves);
+      part(0, 1.64 + bob, -0.015, 0.29, 0.08, 0.31, shade);
+      part(0, 1.38 + bob, 0.09, 0.24, 0.10, 0.23, gloves);
+      part(0, 1.1 + bob, -0.20, 0.39, 0.39, 0.16, fabric);
+      for (const i of [-1, 1]) {
+        part(i * 0.13, 0.99 + bob, 0.24, 0.105, 0.17, 0.065, fabric);
+        part(i * 0.275, 1.25 + bob, 0, 0.16, 0.16, 0.26, armor);
+      }
+    }
+    // Arms and hands share the same held visual prop.
+    const carry = 1.13 + bob, sway = Math.sin(m.gait) * 0.025 * m.blend;
+    part(0.31, 1.14 + bob, 0.05, 0.17, 0.30, 0.20, fabric);
+    part(-0.31, 1.14 + bob, 0.09, 0.17, 0.30, 0.23, fabric);
+    part(0.25, carry - 0.11, 0.23 + sway, 0.16, 0.16, 0.28, shade);
+    part(-0.19, carry - 0.08, 0.35 + sway, 0.18, 0.15, 0.31, shade);
+    part(0.15, carry - 0.075, 0.34 + sway, 0.15, 0.15, 0.15, gloves);
+    part(-0.03, carry - 0.055, 0.52 + sway, 0.15, 0.13, 0.17, gloves);
+    part(0.12, carry, 0.39 + sway, 0.15, 0.15, 0.44, metal);
+    part(0.12, carry, 0.67 + sway, 0.10, 0.10, 0.18, metal);
+    if (near) {
+      part(0.12, carry + 0.07, 0.40 + sway, 0.13, 0.045, 0.43, [0.25, 0.27, 0.28]);
+      part(0.12, carry - 0.13, 0.41 + sway, 0.12, 0.19, 0.12, gloves);
+      part(0.12, carry + 0.13, 0.38 + sway, 0.09, 0.07, 0.12, armor);
+    }
+    // Distance-driven gait, rather than a constant clock animation.
+    for (const i of [-1, 1]) {
+      const step = Math.sin(m.gait) * i * m.blend;
+      const lift = Math.max(0, Math.cos(m.gait) * i) * m.blend * 0.12;
+      const stride = step * 0.20;
+      if (near) {
+        part(i * 0.15, 0.60 + bob + lift * 0.4, stride * 0.40, 0.21, 0.33, 0.23, fabric);
+        part(i * 0.15, 0.31 + lift, stride * 0.80, 0.19, 0.32, 0.21, fabric);
+        part(i * 0.15, 0.43 + lift, stride * 0.65 + 0.10, 0.19, 0.15, 0.07, armor);
+      } else {
+        part(i * 0.15, 0.43 + lift, stride * 0.65, 0.21, 0.60, 0.23, fabric);
+      }
+      part(i * 0.15, 0.085 + lift, stride + 0.055, 0.23, 0.17, 0.32, gloves);
     }
     if (e.boss) {
       part(0, 1.04, -0.2, 0.78, 0.85, 0.23, [0.16, 0.17, 0.18]);
@@ -2157,6 +2226,7 @@ struct SkyOut{@builtin(position) pos:vec4<f32>,@location(0) uv:vec2<f32>};
         part(i * 0.48, 1.18, 0, 0.39, 0.36, 0.48, [0.52, 0.25, 0.17]);
         part(i * 0.25, 1.78, 0, 0.13, 0.18, 0.15, col, 0.4);
       }
+    }
     }
     if (e.hp < e.max) {
       box(
@@ -2201,11 +2271,17 @@ struct SkyOut{@builtin(position) pos:vec4<f32>,@location(0) uv:vec2<f32>};
             wave: [330, 800, 0.3, 0.06],
             pickup: [650, 1100, 0.15, 0.05],
             swing: [210, 75, 0.15, 0.035],
+            titan: [110, 42, .075, .055],
+            nova: [530, 75, .32, .095],
+            plasma: [770, 230, .17, .062],
+            pulse: [1150, 130, .25, .085],
+            shock: [330, 100, .20, .075],
+            inferno: [90, 35, .14, .065],
           } as LegacyValue
         )[kind];
       if (!v) return;
       o.type =
-        kind === "shot" || kind === "shotgun" || kind === "precision"
+        kind === "shot" || kind === "shotgun" || kind === "precision" || kind === "titan" || kind === "inferno"
           ? "sawtooth"
           : "triangle";
       o.frequency.setValueAtTime(v[0], t);
@@ -2231,7 +2307,14 @@ struct SkyOut{@builtin(position) pos:vec4<f32>,@location(0) uv:vec2<f32>};
     note("WELLE " + String(wave).padStart(2, "0") + " / KONTAKT", 2.4);
     sfx("wave");
   }
+  function addVisualCorpse(target: LegacyValue) {
+    if (!gl.characterRenderer) return;
+    visualCorpses.push({ ...target, yaw: target.yaw ?? Math.atan2(player.x-target.x,player.z-target.z),
+      corpse: true, deathUntil: performance.now()+1600, hp: 0 });
+    if (visualCorpses.length>16) visualCorpses.shift();
+  }
   function onKill(target: LegacyValue, weaponId = player.weapon) {
+    addVisualCorpse(target);
     kills++;
     score += target.type.points * (player.double > 0 ? 2 : 1);
     if (target.boss) {
@@ -2280,6 +2363,7 @@ struct SkyOut{@builtin(position) pos:vec4<f32>,@location(0) uv:vec2<f32>};
   }
 
   function start() {
+    visualCorpses = [];
     if (maps[mapIndex].royale) matchType = "royale";
     else if (matchType === "royale") matchType = "survival";
     br = null;
@@ -2771,35 +2855,14 @@ struct SkyOut{@builtin(position) pos:vec4<f32>,@location(0) uv:vec2<f32>};
         Math.abs(o[2] - e.z) > limit + 2
       )
         continue;
-      let s = e.type.scale,
-        f = e.floor || 0,
-        h = rayBox(
-          o,
-          d,
-          e.x,
-          1.52 * s + f,
-          e.z,
-          0.52 * s,
-          0.43 * s,
-          0.52 * s,
-          limit,
-        ),
-        r = rayBox(
-          o,
-          d,
-          e.x,
-          0.67 * s + f,
-          e.z,
-          0.9 * s,
-          1.3 * s,
-          0.75 * s,
-          limit,
-        ),
-        v = Math.min(h, r);
+      const kind = e.botType ?? (e.boss ? 5 : e.guard ? 6 : types.indexOf(e.type));
+      const yaw = e.yaw ?? Math.atan2(player.x-e.x,player.z-e.z);
+      const region = characterHit(o,d,e.x,e.floor||0,e.z,yaw,e.modelHeight??1.75*e.type.scale,kind,limit);
+      const v = region.distance;
       if (v < t) {
         t = v;
         target = e;
-        head = h <= r;
+        head = region.head;
       }
     }
     return { t, target, head };
@@ -2925,7 +2988,7 @@ struct SkyOut{@builtin(position) pos:vec4<f32>,@location(0) uv:vec2<f32>};
     p.cool = w.delay * (p.rapid > 0 ? 0.52 : 1);
     p.recoil = w.pellets > 1 || w.dmg >= 100 ? 0.18 : 0.08;
     p.muzzle = 0.055;
-    sfx(w.zooms ? "precision" : w.pellets > 1 ? "shotgun" : "shot");
+    sfx(shotSound(p.weapon));
     let o = [p.x, p.y, p.z],
       cone = accuracy(p, w as LegacyValue),
       yaw = p.yaw,
@@ -2971,28 +3034,18 @@ struct SkyOut{@builtin(position) pos:vec4<f32>,@location(0) uv:vec2<f32>};
         target: LegacyValue = null,
         head = false;
       for (let e of enemies) {
-        let s = e.type.scale,
-          f = e.floor || 0,
-          h = rayBox(
-            o,
-            d,
-            e.x,
-            1.52 * s + f,
-            e.z,
-            0.52 * s,
-            0.43 * s,
-            0.52 * s,
-          ),
-          r = rayBox(o, d, e.x, 0.67 * s + f, e.z, 0.9 * s, 1.3 * s, 0.75 * s),
-          v = Math.min(h, r);
+        const kind = e.botType ?? (e.boss ? 5 : e.guard ? 6 : types.indexOf(e.type));
+      const yaw = e.yaw ?? Math.atan2(player.x-e.x,player.z-e.z);
+      const region = characterHit(o,d,e.x,e.floor||0,e.z,yaw,e.modelHeight??1.75*e.type.scale,kind,t);
+      const v = region.distance;
         if (v < t) {
           t = v;
           target = e;
-          head = h <= r;
+          head = region.head;
         }
       }
       let end = o.map((v, j) => v + d[j] * t);
-      if (i === 0) traces.push({ x: end[0], y: end[1], z: end[2], t: 0.07 });
+      if (i === 0) traces.push({ x: end[0], y: end[1], z: end[2], t: 0.07, color: specialFX[p.weapon]?.color });
       if (target) {
         let amount = weaponDamage(w, t, head, target.boss, p.insta > 0);
         target.hp -= amount;
@@ -3566,6 +3619,8 @@ struct SkyOut{@builtin(position) pos:vec4<f32>,@location(0) uv:vec2<f32>};
             PR * 2,
           );
         e.attack = 1.65 + rand(0, 0.65);
+        e.shotUntil = performance.now() + 300;
+        e.aimUntil = performance.now() + 900;
         if (body < impact) {
           hurtPlayer(
             (e.boss ? 12 : e.guard ? 6 : 4) * [0.5, 0.85, 1.2][difficulty],
@@ -3825,169 +3880,65 @@ struct SkyOut{@builtin(position) pos:vec4<f32>,@location(0) uv:vec2<f32>};
     m!.lineTo(q(p.x) + Math.sin(p.yaw) * 8, q(p.z) - Math.cos(p.yaw) * 8);
     m!.stroke();
   }
+  let visualAim = 0, visualAimAt = 0, visualSprint = 0, visualEquip = 0, visualWeapon = -1, viewPhase = 0;
+  // Presentation only; these presets never alter server-side damage or input.
+  const specialFX: Record<number,{color:number[];size:number;length:number;sound:string}> = {
+    15:{color:[1,.46,.12],size:.19,length:.32,sound:"titan"},
+    16:{color:[.20,.85,1],size:.28,length:.42,sound:"nova"},
+    17:{color:[.68,.24,1],size:.20,length:.30,sound:"plasma"},
+    18:{color:[.52,.92,1],size:.105,length:.70,sound:"pulse"},
+    19:{color:[.32,1,.44],size:.26,length:.24,sound:"shock"},
+    20:{color:[1,.31,.08],size:.27,length:.40,sound:"inferno"},
+  };
+  function shotSound(id:number){
+    const w=weapons[id];
+    return specialFX[id]?.sound??(w.zooms?"precision":w.pellets>1?"shotgun":"shot");
+  }
   function gun() {
-    let p = player,
-      k = p.weapon,
-      bob = p.bob || 0,
-      recoil = p.recoil || 0,
-      reload = p.reload
-        ? Math.sin((p.reload / weapons[k].reload) * Math.PI) * 0.34
-        : 0;
-    let x = aim ? 0 : 0.31,
-      y =
-        (aim ? -0.16 : -0.32) +
-        bob * (aim ? 0.3 : 1) -
-        reload -
-        (p.sprint ? 0.13 : 0),
-      z = -0.78 + recoil;
-    let dark = [0.075, 0.085, 0.095],
-      steel = [0.25, 0.27, 0.29],
-      edge = [0.42, 0.44, 0.45],
-      poly = [0.13, 0.14, 0.15],
-      skin = [0.48, 0.36, 0.27],
-      glove = [0.16, 0.18, 0.17],
-      tan = [0.33, 0.29, 0.21];
-    function part(
-      dx: number,
-      dy: number,
-      dz: number,
-      w: number,
-      h: number,
-      d: LegacyValue,
-      c: LegacyValue,
-      rot = 0,
-      g = 0,
-    ) {
-      box(
-        x + dx * 0.84,
-        y + dy * 0.84,
-        z + dz * 0.84,
-        w * 0.84,
-        h * 0.84,
-        d * 0.84,
-        c,
-        rot,
-        g,
-      );
+    const p = player, k = p.weapon, v = weaponVisuals[k];
+    if (!v) return;
+    const bob = p.bob || 0, recoil = p.recoil || 0;
+    const reload = p.reload ? Math.sin((p.reload / weapons[k].reload) * Math.PI) : 0;
+    const now = performance.now();
+    const dt = Math.min(.1, Math.max(0, (now - visualAimAt) / 1000));
+    visualAimAt = now;
+    visualAim += ((aim ? 1 : 0) - visualAim) * (1 - Math.exp(-dt * 16));
+    if(visualWeapon!==k){visualWeapon=k;visualEquip=1;}
+    visualEquip=Math.max(0,visualEquip-dt*4.5);
+    visualSprint+=((p.sprint?1:0)-visualSprint)*(1-Math.exp(-dt*12));
+    viewPhase+=dt*(p.moving?(p.sprint?13:8):1.4);
+    const sway = bob * (.6 - .48 * visualAim)+Math.sin(viewPhase)*.008*(1-visualAim);
+    const x = .31 * (1 - visualAim) + sway + visualSprint*.07,
+      y = -.32 + .16 * visualAim + bob * (1 - .7 * visualAim) - reload * .24 - visualSprint*.12 - visualEquip*.22,
+      z = -0.78 + recoil + visualEquip*.06;
+    const pitch=-reload*.36-visualSprint*.22-visualEquip*.36+recoil*.35;
+    const roll=reload*.38+visualSprint*.14+visualEquip*.18+Math.sin(viewPhase)*.016*(1-visualAim);
+    const part = (dx: number, dy: number, dz: number, w: number, h: number, d: number, c: LegacyValue, glow = 0) =>
+      box(x + dx * .84, y + dy * .84, z + dz * .84, w * .84, h * .84, d * .84, c, 0, glow);
+    if (!gl.characterRenderer?.weapon(k, x, y, z, pitch, roll))
+      for (const [px, py, pz, w, h, d, material] of v.parts)
+        part(px, py, pz, w, h, d, visualPalette[material]);
+    // Blender hands share the same transform as the viewmodel and animate independently during reload.
+    if (!gl.characterRenderer?.arms(x,y,z,pitch,roll,v.hold,reload,v.kind==="sidearm")) {
+    // Procedural fallback for software/WebGL devices and asset loading.
+    const glove = [0.13, .15, .14], sleeve = [.23, .25, .23], pad = [.20, .22, .21];
+    part(.09, -.16, .19, .17, .18, .22, glove);
+    part(.14, -.21, .35, .18, .17, .34, sleeve);
+    part(.10, -.10, .15, .11, .06, .13, pad);
+    const supportZ = v.hold + reload * .15;
+    part(-.09, -.12 - reload * .09, supportZ, .17, .15, .22, glove);
+    part(-.16, -.19 - reload * .09, supportZ + .18, .18, .16, .32, sleeve);
+    part(-.13, -.09 - reload * .09, supportZ, .09, .07, .16, pad);
     }
-    let model = weapons[k].model,
-      pistol = k === 4 || model === "pistol" || model === "revolver",
-      long = k === 3 || model === "sniper",
-      shot = k === 2 || model === "auto",
-      smg = k === 1 || model === "pdw";
-    let body = model === "lmg" ? 0.83 : pistol ? 0.39 : smg ? 0.53 : 0.63;
-    let length =
-      model === "revolver"
-        ? 0.36
-        : model === "sniper"
-          ? 0.96
-          : pistol
-            ? 0.19
-            : smg
-              ? 0.3
-              : long
-                ? 0.76
-                : shot
-                  ? 0.65
-                  : 0.52;
-    part(0, 0, 0, 0.18, 0.16, body, dark);
-    part(0, 0.065, -0.015, 0.17, 0.1, body * 0.98, steel);
-    part(0, 0.116, 0, 0.145, 0.035, body * 0.96, edge);
-    part(0, -0.105, 0.12, 0.11, 0.21, 0.16, poly);
-    part(0.09, -0.17, 0.2, 0.18, 0.2, 0.25, glove);
-    part(0.12, -0.2, 0.34, 0.19, 0.17, 0.34, skin);
-    part(0, -0.075, 0.015, 0.15, 0.035, 0.18, steel);
-    if (!pistol) {
-      part(0, -0.16, -0.09, 0.135, 0.23, 0.19, poly);
-      part(0, -0.255, -0.065, 0.145, 0.06, 0.2, steel);
-      part(0, 0, 0.42, 0.12, 0.13, 0.3, poly);
-      part(0, -0.025, 0.57, 0.17, 0.23, 0.06, poly);
-      part(
-        0,
-        0.015,
-        -0.36,
-        shot ? 0.19 : 0.165,
-        0.15,
-        smg ? 0.24 : 0.36,
-        shot ? tan : dark,
-      );
-      for (let i = 0; i < 5; i++) {
-        part(0, 0.087, -0.21 - i * 0.054, 0.155, 0.018, 0.022, edge);
-        part(0.087, 0.012, -0.21 - i * 0.054, 0.014, 0.028, 0.026, steel);
-      }
-      part(-0.12, -0.1, -0.31, 0.16, 0.17, 0.26, glove);
-      part(-0.19, -0.16, -0.13, 0.18, 0.17, 0.32, skin);
-    } else {
-      for (let i = 0; i < 5; i++)
-        part(0.092, 0.075, 0.09 + i * 0.027, 0.012, 0.075, 0.011, dark);
-      part(-0.07, -0.16, 0.1, 0.14, 0.18, 0.18, glove);
-    }
-    part(0, 0.023, -body / 2 - length / 2, 0.073, 0.073, length, steel);
-    part(0, 0.023, -body / 2 - length + 0.035, 0.1, 0.1, 0.11, dark);
-    part(
-      0,
-      0.023,
-      -body / 2 - length - 0.018,
-      0.055,
-      0.055,
-      0.018,
-      [0.02, 0.024, 0.027],
-    );
-    if (long) {
-      part(0, 0.19, -0.07, 0.15, 0.14, 0.29, dark);
-      part(0, 0.19, -0.23, 0.19, 0.19, 0.08, steel);
-      part(0, 0.19, 0.095, 0.15, 0.15, 0.065, steel);
-      part(0, 0.19, 0.13, 0.1, 0.1, 0.02, [0.13, 0.38, 0.43], 0, 0.6);
-      part(0, 0.28, -0.06, 0.08, 0.05, 0.09, poly);
-    } else {
-      part(-0.045, 0.15, 0.1, 0.026, 0.067, 0.05, dark);
-      part(0.045, 0.15, 0.1, 0.026, 0.067, 0.05, dark);
-      part(0, 0.137, -body / 2 - 0.04, 0.028, 0.064, 0.035, dark);
-      part(
-        0,
-        0.168,
-        -body / 2 - 0.04,
-        0.018,
-        0.018,
-        0.022,
-        [0.75, 0.83, 0.5],
-        0,
-        0.8,
-      );
-    }
-    if (model === "lmg") {
-      part(0, -0.22, -0.13, 0.25, 0.24, 0.31, poly);
-      part(0.12, 0.07, -0.03, 0.12, 0.08, 0.23, tan);
-    }
-    if (model === "revolver") {
-      part(0, 0.01, -0.015, 0.23, 0.22, 0.21, edge);
-      part(0, 0.05, -0.16, 0.19, 0.15, 0.2, steel);
-    }
-    if (model === "auto") part(0, -0.12, -0.38, 0.13, 0.12, 0.36, steel);
-    if (model === "pdw") part(0, -0.2, -0.06, 0.12, 0.29, 0.12, edge);
     if (p.muzzle > 0) {
-      part(
-        0,
-        0.02,
-        -body / 2 - length - 0.12,
-        0.15,
-        0.15,
-        0.25,
-        [1, 0.65, 0.23],
-        0,
-        1,
-      );
-      part(
-        0,
-        0.02,
-        -body / 2 - length - 0.21,
-        0.065,
-        0.065,
-        0.28,
-        [1, 0.95, 0.75],
-        0,
-        1,
-      );
+      const fx=specialFX[k]??{color:[1,.65,.23],size:.15,length:.25};
+      // Presentation follows the weapon even while its pose is blending.
+      const flashZ=v.tip-.12, cy=Math.cos(roll),sy=Math.sin(roll),cp=Math.cos(pitch),sp=Math.sin(pitch);
+      const rotatedY=.035*cp-flashZ*sp,rotatedZ=.035*sp+flashZ*cp;
+      part(-rotatedY*sy,rotatedY*cy,rotatedZ,fx.size,fx.size,fx.length,fx.color,1);
+      part(-rotatedY*sy,rotatedY*cy,rotatedZ-.10,fx.size*.42,fx.size*.42,fx.length*.72,[1,.96,.85],1);
+      if(k===19||k===17) for(const side of [-1,1])
+        part(side*fx.size*.65,rotatedY,rotatedZ,fx.size*.25,fx.size*.25,fx.length*.7,fx.color,1);
     }
   }
   function render() {
@@ -4083,6 +4034,8 @@ struct SkyOut{@builtin(position) pos:vec4<f32>,@location(0) uv:vec2<f32>};
               )))
         )
           robot(e);
+      visualCorpses = visualCorpses.filter(e => e.deathUntil > performance.now());
+      for (const e of visualCorpses) robot(e);
       for (let a of pickups) {
         if (maps[mapIndex].royale && Math.hypot(a.x - p.x, a.z - p.z) > 180)
           continue;
@@ -4152,7 +4105,7 @@ struct SkyOut{@builtin(position) pos:vec4<f32>,@location(0) uv:vec2<f32>};
         );
       for (let s of sparks) box(s.x, s.y, s.z, 0.055, 0.055, 0.055, s.c, 0, 1);
       for (let t of traces)
-        box(t.x, t.y, t.z, 0.08, 0.08, 0.08, [1, 0.9, 0.45], 0, 1);
+        box(t.x, t.y, t.z, 0.08, 0.08, 0.08, t.color??[1, 0.9, 0.45], 0, 1);
       gl.clear(gl.DEPTH_BUFFER_BIT);
       gl.uniformMatrix4fv(
         U.uVP,
@@ -6359,6 +6312,7 @@ struct SkyOut{@builtin(position) pos:vec4<f32>,@location(0) uv:vec2<f32>};
     resume();
   }
   function returnOnline() {
+    visualCorpses = [];
     online.joinedGame = false;
     netChatOpen = false;
     netScoreOpen = false;
@@ -6370,13 +6324,16 @@ struct SkyOut{@builtin(position) pos:vec4<f32>,@location(0) uv:vec2<f32>};
   }
   function peerRobot(e: LegacyValue) {
     const phase = (e.id % 40) * 0.31,
-      kind = e.botType ?? (e.bot ? e.id % types.length : 2);
+      namedKind = [...types,bossType,guardType].findIndex(t => e.name === t.name || String(e.name??"").startsWith(t.name+" ")),
+      kind = e.botType ?? (e.bot ? (namedKind>=0?namedKind:e.id%types.length) : -1);
+    const modelHeight = onlineActorHeight(e.bot?kind:undefined);
+    const originalType = [...types,bossType,guardType][kind] ?? types[0];
     const type = e.bot
-      ? types[kind % types.length]
+      ? { ...originalType, scale: modelHeight/1.75 }
       : {
           ...types[2],
           hp: 100,
-          scale: 1,
+          scale: modelHeight/1.75,
           color: e.team % 2 === 0 ? [0.34, 0.73, 1] : [0.97, 0.55, 0.31],
         };
     const heading = Math.PI - e.yaw;
@@ -6391,7 +6348,12 @@ struct SkyOut{@builtin(position) pos:vec4<f32>,@location(0) uv:vec2<f32>};
       hp: e.hp,
       max: e.maxHp ?? type.hp,
       netId: e.id,
-      boss: e.boss,
+      isPeerPlayer: !e.bot,
+      botType: e.bot?kind:undefined,
+      modelHeight,
+      weapon: e.weapon,
+      boss: e.bot&&kind===5,
+      guard: e.bot&&kind===6,
       state: e.phase,
     };
   }
@@ -6435,6 +6397,10 @@ struct SkyOut{@builtin(position) pos:vec4<f32>,@location(0) uv:vec2<f32>};
     const target = s.entities.filter(
       (e: LegacyValue) => e.id !== online.id && e.phase !== "dead",
     );
+    for (const e of s.entities) {
+      const prior=netPeers.get(e.id);
+      if (e.phase==="dead" && prior && prior.b.phase!=="dead") addVisualCorpse(prior.ghost);
+    }
     const nextPeers = new Map();
     for (const e of target) {
       const prior = netPeers.get(e.id);
@@ -6446,6 +6412,8 @@ struct SkyOut{@builtin(position) pos:vec4<f32>,@location(0) uv:vec2<f32>};
         prior.view.phase = e.phase;
         prior.view.name = e.name;
         if (previous.team !== e.team) prior.ghost.type = peerRobot(e).type;
+        if (previous.weapon===e.weapon && e.mag<previous.mag) {prior.ghost.shotUntil=performance.now()+300;prior.ghost.aimUntil=performance.now()+900;}
+        if (e.hp < prior.ghost.hp) prior.ghost.hitUntil=performance.now()+220;
         prior.ghost.hp = e.hp;
         prior.ghost.max = e.maxHp ?? prior.ghost.type.hp;
         prior.ghost.state = e.phase;
@@ -6627,6 +6595,13 @@ struct SkyOut{@builtin(position) pos:vec4<f32>,@location(0) uv:vec2<f32>};
     netDeltaState =
       s.alive ?? target.length + (me && me.phase !== "dead" ? 1 : 0);
     for (const e of s.events) {
+      const now = performance.now();
+      const actor = netPeers.get(e.actor)?.ghost;
+      if (actor && e.type === "shot") {
+        actor.shotUntil = now + 300;
+        actor.aimUntil = now + 900;
+      }
+      if (actor && e.type === "reload") actor.reloadUntil = now + 1400;
       const name = (ident: LegacyValue) =>
         s.entities.find((x: number) => (x as LegacyValue).id === ident)?.name ??
         online.room?.members.find((x) => x.id === ident)?.name ??
@@ -6649,7 +6624,7 @@ struct SkyOut{@builtin(position) pos:vec4<f32>,@location(0) uv:vec2<f32>};
         p.muzzle = 0.055;
         p.recoil = w.pellets > 1 ? 0.18 : 0.08;
         p.bloom = Math.min(0.13, p.bloom + 0.02);
-        sfx(w.zooms ? "precision" : w.pellets > 1 ? "shotgun" : "shot");
+        sfx(shotSound(p.weapon));
       } else if (e.type === "reload" && e.actor === online.id) sfx("reload");
       else if (e.type === "hit" && e.actor === online.id) {
         hit = 0.13;
@@ -6668,7 +6643,7 @@ struct SkyOut{@builtin(position) pos:vec4<f32>,@location(0) uv:vec2<f32>};
         Number.isFinite(e.y) &&
         Number.isFinite(e.z)
       )
-        traces.push({ x: e.x, y: e.y, z: e.z, t: 0.08 });
+        traces.push({ x: e.x, y: e.y, z: e.z, t: 0.08, color: specialFX[e.value]?.color });
     }
     if (s.status === "ended" && mode === "playing") {
       won = s.winner === online.id;
@@ -6763,6 +6738,8 @@ struct SkyOut{@builtin(position) pos:vec4<f32>,@location(0) uv:vec2<f32>};
       ghost.z = view.z;
       ghost.floor = view.y - EYE;
       ghost.yaw = Math.PI - view.yaw;
+      ghost.weapon = b.weapon;
+      ghost.state = b.phase;
       if (br && b.phase !== "ground") air.push(ghost);
       else ground.push(ghost);
     }

@@ -1098,3 +1098,85 @@ const precisionProfiles = {
 };
 for (const [id, profile] of Object.entries(precisionProfiles))
   Object.assign(weapons[Number(id)], profile);
+
+// Additional equipment uses the same server-authoritative game simulation.
+weapons.push(...[
+  {
+    "name": "16 / TITAN MINIGUN",
+    "max": 100,
+    "delay": 0.075,
+    "reload": 2.7,
+    "dmg": 23,
+    "pellets": 1,
+    "spread": 0.04,
+    "model": "lmg",
+    "range": 34,
+    "head": 2,
+    "auto": true
+  },
+  {
+    "name": "17 / NOVA LAUNCHER",
+    "max": 4,
+    "delay": 0.95,
+    "reload": 2.1,
+    "dmg": 130,
+    "pellets": 1,
+    "spread": 0.018,
+    "model": "lmg",
+    "range": 38,
+    "head": 2,
+    "auto": false
+  },
+  {
+    "name": "18 / ARC PLASMA",
+    "max": 18,
+    "delay": 0.18,
+    "reload": 1.4,
+    "dmg": 52,
+    "pellets": 1,
+    "spread": 0.015,
+    "model": "carbine",
+    "range": 32,
+    "head": 2,
+    "auto": true
+  },
+  {
+    "name": "19 / PULSE RAIL",
+    "max": 5,
+    "delay": 0.95,
+    "reload": 1.8,
+    "dmg": 180,
+    "pellets": 1,
+    "spread": 0.006,
+    "model": "sniper",
+    "range": 65,
+    "head": 2,
+    "auto": false
+  },
+  {
+    "name": "20 / TEMPEST SHOCK",
+    "max": 10,
+    "delay": 0.45,
+    "reload": 1.5,
+    "dmg": 20,
+    "pellets": 5,
+    "spread": 0.075,
+    "model": "auto",
+    "range": 13,
+    "head": 2,
+    "auto": false
+  },
+  {
+    "name": "21 / INFERNO",
+    "max": 30,
+    "delay": 0.12,
+    "reload": 1.8,
+    "dmg": 15,
+    "pellets": 3,
+    "spread": 0.08,
+    "model": "lmg",
+    "range": 14,
+    "head": 2,
+    "auto": true
+  }
+]);
