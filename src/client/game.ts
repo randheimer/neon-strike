@@ -46,6 +46,7 @@ import {
 } from "../shared/catalog";
 import { gameKey, mountKeys } from "./keys";
 import { weaponVisuals, visualPalette } from "./weapon-visuals";
+import { characterWGSL, makeCharacterRenderer } from "./character-mesh";
 import { Online } from "./online";
 import { LocalMotionHistory, PoseBuffer, SnapshotClock, stepLocalMotion } from "./online-motion";
 import { landing } from "./home";
@@ -327,6 +328,16 @@ struct SkyOut{@builtin(position) pos:vec4<f32>,@location(0) uv:vec2<f32>};
         depthCompare: "always",
       },
     });
+    const characterRenderer = await (async () => {
+      const actorModule = dev.createShaderModule({ code: gpuCode + characterWGSL });
+      const diagnostics = await actorModule.getCompilationInfo();
+      if (diagnostics.messages.some((m: GPUCompilationMessage) => m.type === "error"))
+        throw Error(diagnostics.messages.map((m: GPUCompilationMessage) => m.message).join("; "));
+      return makeCharacterRenderer(dev, actorModule, bgl, shadowLayout, fmt);
+    })().catch((error) => {
+      console.warn("Skeletal renderer unavailable; retaining legacy models", error);
+      return null;
+    });
     let ctx = cv.getContext("webgpu");
     if (!ctx) throw Error("Canvas WebGPU nicht verfügbar");
     ctx.configure({ device: dev, format: fmt, alphaMode: "opaque" });
@@ -409,6 +420,7 @@ struct SkyOut{@builtin(position) pos:vec4<f32>,@location(0) uv:vec2<f32>};
     const api: LegacyValue = {
       isGPU: true,
       isSoftware: false,
+      characterRenderer,
       ARRAY_BUFFER: 1,
       STATIC_DRAW: 2,
       FLOAT: 3,
@@ -450,6 +462,7 @@ struct SkyOut{@builtin(position) pos:vec4<f32>,@location(0) uv:vec2<f32>};
       clear(bits: LegacyValue) {
         if (bits & 16) {
           lists = [[], []];
+          characterRenderer?.reset();
           cams = [null, null];
           phase = 0;
         } else if (bits & 32) {
@@ -568,6 +581,7 @@ struct SkyOut{@builtin(position) pos:vec4<f32>,@location(0) uv:vec2<f32>};
         }
         dev.queue.writeBuffer(instance, 0, a);
         if (b.length) dev.queue.writeBuffer(instance, a.byteLength, b);
+        characterRenderer?.upload();
         let enc = dev.createCommandEncoder();
         let sp = enc.beginRenderPass({
           colorAttachments: [],
@@ -584,6 +598,7 @@ struct SkyOut{@builtin(position) pos:vec4<f32>,@location(0) uv:vec2<f32>};
           sp.setVertexBuffer(0, vertexBuffer);
           sp.setVertexBuffer(1, instance);
           sp.draw(36, a.length / 16);
+          characterRenderer?.draw(sp, shadowGroup, true);
         }
         sp.end();
         let target = ctx.getCurrentTexture().createView();
@@ -614,6 +629,7 @@ struct SkyOut{@builtin(position) pos:vec4<f32>,@location(0) uv:vec2<f32>};
           p.setVertexBuffer(0, vertexBuffer);
           p.setVertexBuffer(1, instance);
           p.draw(36, (i ? b : a).length / 16, 0, i ? a.length / 16 : 0);
+          characterRenderer?.draw(p, groups[i], false, !!i);
           p.end();
         }
         pass(0);
@@ -2111,6 +2127,7 @@ struct SkyOut{@builtin(position) pos:vec4<f32>,@location(0) uv:vec2<f32>};
   }
 
   // Local render state, not replicated or used by the game simulation.
+  let visualCorpses: LegacyValue[] = [];
   const actorMotion = new WeakMap<object, { x: number; z: number; at: number; gait: number; blend: number; yaw: number }>();
   function robot(e: LegacyValue) {
     const s = e.type.scale, col = e.type.color;
@@ -2141,6 +2158,18 @@ struct SkyOut{@builtin(position) pos:vec4<f32>,@location(0) uv:vec2<f32>};
       box(e.x + (co * x + si * z) * s, y * s + (e.floor || 0),
         e.z + (-si * x + co * z) * s, w * s, h * s, d * s, c, ang, glow);
     }
+    const typeIndex = types.indexOf(e.type);
+    const modelIndex = e.boss ? 6 : e.guard ? 7 : e.isPeerPlayer ? 0 : Math.max(0, typeIndex) + 1;
+    const airborne = e.airV !== undefined || (e.state && e.state !== "ground" && e.state !== "landed");
+    const clip = e.corpse ? "Death" : airborne ? "Jump" : e.shotUntil > now ? "Shoot" :
+      e.reloadUntil > now ? "Reload" : (e.hurt > 0 || e.hitUntil > now) ? "Hit" :
+      m.blend > .65 ? (e.aimUntil > now ? "Aim_Walk" : "Run") :
+      m.blend > .08 ? "Walk" : e.aimUntil > now ? "Aim_Hold" : "Idle";
+    const rendered = near && !!gl.characterRenderer?.actor(
+      e, modelIndex, e.x, e.floor || 0, e.z, ang, s, clip, dt, e.weapon ?? 0, e.isPeerPlayer ? e.type.color : undefined,
+    );
+    if (e.corpse) return;
+    if (!rendered) {
     part(0, 0.78 + bob, 0, 0.43, 0.22, 0.31, fabric);
     part(0, 1.09 + bob, 0, 0.54, 0.48, 0.33, shade);
     part(0, 1.49 + bob, 0, 0.36, 0.33, 0.35, armor);
@@ -2191,6 +2220,7 @@ struct SkyOut{@builtin(position) pos:vec4<f32>,@location(0) uv:vec2<f32>};
         part(i * 0.48, 1.18, 0, 0.39, 0.36, 0.48, [0.52, 0.25, 0.17]);
         part(i * 0.25, 1.78, 0, 0.13, 0.18, 0.15, col, 0.4);
       }
+    }
     }
     if (e.hp < e.max) {
       box(
@@ -2265,7 +2295,14 @@ struct SkyOut{@builtin(position) pos:vec4<f32>,@location(0) uv:vec2<f32>};
     note("WELLE " + String(wave).padStart(2, "0") + " / KONTAKT", 2.4);
     sfx("wave");
   }
+  function addVisualCorpse(target: LegacyValue) {
+    if (!gl.characterRenderer) return;
+    visualCorpses.push({ ...target, yaw: target.yaw ?? Math.atan2(player.x-target.x,player.z-target.z),
+      corpse: true, deathUntil: performance.now()+1600, hp: 0 });
+    if (visualCorpses.length>16) visualCorpses.shift();
+  }
   function onKill(target: LegacyValue, weaponId = player.weapon) {
+    addVisualCorpse(target);
     kills++;
     score += target.type.points * (player.double > 0 ? 2 : 1);
     if (target.boss) {
@@ -2314,6 +2351,7 @@ struct SkyOut{@builtin(position) pos:vec4<f32>,@location(0) uv:vec2<f32>};
   }
 
   function start() {
+    visualCorpses = [];
     if (maps[mapIndex].royale) matchType = "royale";
     else if (matchType === "royale") matchType = "survival";
     br = null;
@@ -3600,6 +3638,8 @@ struct SkyOut{@builtin(position) pos:vec4<f32>,@location(0) uv:vec2<f32>};
             PR * 2,
           );
         e.attack = 1.65 + rand(0, 0.65);
+        e.shotUntil = performance.now() + 300;
+        e.aimUntil = performance.now() + 900;
         if (body < impact) {
           hurtPlayer(
             (e.boss ? 12 : e.guard ? 6 : 4) * [0.5, 0.85, 1.2][difficulty],
@@ -3859,19 +3899,25 @@ struct SkyOut{@builtin(position) pos:vec4<f32>,@location(0) uv:vec2<f32>};
     m!.lineTo(q(p.x) + Math.sin(p.yaw) * 8, q(p.z) - Math.cos(p.yaw) * 8);
     m!.stroke();
   }
+  let visualAim = 0, visualAimAt = 0;
   function gun() {
     const p = player, k = p.weapon, v = weaponVisuals[k];
     if (!v) return;
     const bob = p.bob || 0, recoil = p.recoil || 0;
     const reload = p.reload ? Math.sin((p.reload / weapons[k].reload) * Math.PI) : 0;
-    const sway = bob * (aim ? 0.12 : 0.6);
-    const x = (aim ? 0 : 0.31) + sway,
-      y = (aim ? -0.16 : -0.32) + bob * (aim ? 0.3 : 1) - reload * 0.34 - (p.sprint ? 0.13 : 0),
+    const now = performance.now();
+    const dt = Math.min(.1, Math.max(0, (now - visualAimAt) / 1000));
+    visualAimAt = now;
+    visualAim += ((aim ? 1 : 0) - visualAim) * (1 - Math.exp(-dt * 16));
+    const sway = bob * (.6 - .48 * visualAim);
+    const x = .31 * (1 - visualAim) + sway,
+      y = -.32 + .16 * visualAim + bob * (1 - .7 * visualAim) - reload * .34 - (p.sprint ? .13 : 0),
       z = -0.78 + recoil;
     const part = (dx: number, dy: number, dz: number, w: number, h: number, d: number, c: LegacyValue, glow = 0) =>
       box(x + dx * .84, y + dy * .84, z + dz * .84, w * .84, h * .84, d * .84, c, 0, glow);
-    for (const [px, py, pz, w, h, d, material] of v.parts)
-      part(px, py, pz, w, h, d, visualPalette[material]);
+    if (!gl.characterRenderer?.weapon(k, x, y, z))
+      for (const [px, py, pz, w, h, d, material] of v.parts)
+        part(px, py, pz, w, h, d, visualPalette[material]);
     // Hands follow the same view transform and remain attached during movement.
     const glove = [0.13, .15, .14], sleeve = [.23, .25, .23], pad = [.20, .22, .21];
     part(.09, -.16, .19, .17, .18, .22, glove);
@@ -3979,6 +4025,8 @@ struct SkyOut{@builtin(position) pos:vec4<f32>,@location(0) uv:vec2<f32>};
               )))
         )
           robot(e);
+      visualCorpses = visualCorpses.filter(e => e.deathUntil > performance.now());
+      for (const e of visualCorpses) robot(e);
       for (let a of pickups) {
         if (maps[mapIndex].royale && Math.hypot(a.x - p.x, a.z - p.z) > 180)
           continue;
@@ -6255,6 +6303,7 @@ struct SkyOut{@builtin(position) pos:vec4<f32>,@location(0) uv:vec2<f32>};
     resume();
   }
   function returnOnline() {
+    visualCorpses = [];
     online.joinedGame = false;
     netChatOpen = false;
     netScoreOpen = false;
@@ -6287,6 +6336,8 @@ struct SkyOut{@builtin(position) pos:vec4<f32>,@location(0) uv:vec2<f32>};
       hp: e.hp,
       max: e.maxHp ?? type.hp,
       netId: e.id,
+      isPeerPlayer: !e.bot,
+      weapon: e.weapon,
       boss: e.boss,
       state: e.phase,
     };
@@ -6331,6 +6382,10 @@ struct SkyOut{@builtin(position) pos:vec4<f32>,@location(0) uv:vec2<f32>};
     const target = s.entities.filter(
       (e: LegacyValue) => e.id !== online.id && e.phase !== "dead",
     );
+    for (const e of s.entities) {
+      const prior=netPeers.get(e.id);
+      if (e.phase==="dead" && prior && prior.b.phase!=="dead") addVisualCorpse(prior.ghost);
+    }
     const nextPeers = new Map();
     for (const e of target) {
       const prior = netPeers.get(e.id);
@@ -6342,6 +6397,7 @@ struct SkyOut{@builtin(position) pos:vec4<f32>,@location(0) uv:vec2<f32>};
         prior.view.phase = e.phase;
         prior.view.name = e.name;
         if (previous.team !== e.team) prior.ghost.type = peerRobot(e).type;
+        if (e.hp < prior.ghost.hp) prior.ghost.hitUntil=performance.now()+220;
         prior.ghost.hp = e.hp;
         prior.ghost.max = e.maxHp ?? prior.ghost.type.hp;
         prior.ghost.state = e.phase;
@@ -6523,6 +6579,13 @@ struct SkyOut{@builtin(position) pos:vec4<f32>,@location(0) uv:vec2<f32>};
     netDeltaState =
       s.alive ?? target.length + (me && me.phase !== "dead" ? 1 : 0);
     for (const e of s.events) {
+      const now = performance.now();
+      const actor = netPeers.get(e.actor)?.ghost;
+      if (actor && e.type === "shot") {
+        actor.shotUntil = now + 300;
+        actor.aimUntil = now + 900;
+      }
+      if (actor && e.type === "reload") actor.reloadUntil = now + 1400;
       const name = (ident: LegacyValue) =>
         s.entities.find((x: number) => (x as LegacyValue).id === ident)?.name ??
         online.room?.members.find((x) => x.id === ident)?.name ??
@@ -6659,6 +6722,8 @@ struct SkyOut{@builtin(position) pos:vec4<f32>,@location(0) uv:vec2<f32>};
       ghost.z = view.z;
       ghost.floor = view.y - EYE;
       ghost.yaw = Math.PI - view.yaw;
+      ghost.weapon = b.weapon;
+      ghost.state = b.phase;
       if (br && b.phase !== "ground") air.push(ghost);
       else ground.push(ghost);
     }
