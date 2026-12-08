@@ -36,7 +36,7 @@ function base(n: Node): TRS {return {t:n.translation??[0,0,0],r:n.rotation??[0,0
 function sample(model: Model,name: string,time: number): TRS[] {
   const p=model.nodes.map(base), clip=model.clips.get(name)??model.clips.get("Idle");
   if(!clip)return p;
-  const looping=["Idle","Walk","Run","Aim_Hold","Aim_Walk"].includes(name);
+  const looping=["Idle","Walk","Run","Aim_Hold","Aim_Walk","Shoot"].includes(name);
   const t=looping?time%Math.max(clip.duration,1e-5):Math.min(time,clip.duration);
   for(const c of clip.channels){
     let lo=0, hi=c.times.length-1;
@@ -111,8 +111,8 @@ async function load(device:GPUDevice,name:string):Promise<Model>{
   const socket=nodes.findIndex(n=>n.name==="weapon_socket");
   return {mesh:upload(device,new Float32Array(vertices),new Uint32Array(indices)),nodes,parents,joints:skin.joints,inverse:accessor(skin.inverseBindMatrices),clips,socket,height:maxY-minY,minY};
 }
-async function loadWeapon(device:GPUDevice,index:number):Promise<Mesh>{
-  const {j,accessor}=await readGLB("/assets/weapons/"+String(index).padStart(2,"0")+".glb");
+async function loadStaticMesh(device:GPUDevice,url:string):Promise<Mesh>{
+  const {j,accessor}=await readGLB(url);
   const vertices:number[]=[], indices:number[]=[];
   const point=(m:Matrix,p:V,w:number)=>[
     m[0]*p[0]+m[4]*p[1]+m[8]*p[2]+m[12]*w,
@@ -136,6 +136,11 @@ async function loadWeapon(device:GPUDevice,index:number):Promise<Mesh>{
   for(const n of j.scenes[j.scene??0].nodes)visit(n,ident());
   if(!indices.length)throw Error("Empty weapon mesh");
   return upload(device,new Float32Array(vertices),new Uint32Array(indices));
+}
+function loadWeapon(device:GPUDevice,index:number){return loadStaticMesh(device,"/assets/weapons/"+String(index).padStart(2,"0")+".glb");}
+function viewTransform(x:number,y:number,z:number,pitch:number,roll:number){
+  const a=pitch/2,b=roll/2;
+  return trs([x,y,z],[Math.sin(a)*Math.cos(b),Math.sin(a)*Math.sin(b),Math.cos(a)*Math.sin(b),Math.cos(a)*Math.cos(b)],[.84,.84,.84]);
 }
 function propMesh(device:GPUDevice,index:number):Mesh{
   const v=weaponVisuals[index]??weaponVisuals[0], verts:number[]=[], ix:number[]=[];
@@ -167,7 +172,7 @@ struct ActorIn { @location(0) pos:vec3<f32>, @location(1) normal:vec3<f32>, @loc
 export async function makeCharacterRenderer(device:GPUDevice, module:GPUShaderModule, cameraLayout:GPUBindGroupLayout, shadowLayout:GPUBindGroupLayout, format:GPUTextureFormat){
   const align=device.limits.minUniformBufferOffsetAlignment, stride=Math.ceil(STRIDE/align)*align;
   const poseLayout=device.createBindGroupLayout({entries:[{binding:0,visibility:GPUShaderStage.VERTEX,buffer:{type:"uniform",hasDynamicOffset:true,minBindingSize:STRIDE}}]});
-  const poseBuffer=device.createBuffer({size:(MAX_ACTORS*2+1)*stride,usage:GPUBufferUsage.UNIFORM|GPUBufferUsage.COPY_DST});
+  const poseBuffer=device.createBuffer({size:(MAX_ACTORS*2+3)*stride,usage:GPUBufferUsage.UNIFORM|GPUBufferUsage.COPY_DST});
   const group=device.createBindGroup({layout:poseLayout,entries:[{binding:0,resource:{buffer:poseBuffer,size:STRIDE}}]});
   const buffers:GPUVertexBufferLayout[]=[{arrayStride:40,attributes:[{shaderLocation:0,offset:0,format:"float32x3"},{shaderLocation:1,offset:12,format:"float32x3"},{shaderLocation:2,offset:24,format:"float32x3"},{shaderLocation:3,offset:36,format:"float32"}]}];
   const pipeline=await device.createRenderPipelineAsync({
@@ -176,10 +181,13 @@ export async function makeCharacterRenderer(device:GPUDevice, module:GPUShaderMo
     layout:device.createPipelineLayout({bindGroupLayouts:[shadowLayout,poseLayout]}),vertex:{module,entryPoint:"actorShadow",buffers},primitive:{topology:"triangle-list",cullMode:"none"},depthStencil:{format:"depth32float",depthWriteEnabled:true,depthCompare:"less",depthBias:2,depthBiasSlopeScale:2}});
   const models=new Map<string,Model>(), props=new Map<number,Mesh>(), states=new WeakMap<object,PoseState>();
   const pending:Draw[]=[], viewModels:Draw[]=[];let count=0;
-  const data=new Float32Array((MAX_ACTORS*2+1)*stride/4);
+  const data=new Float32Array((MAX_ACTORS*2+3)*stride/4);
   // Individual asset failures never prevent the original procedural fallback.
   for(const name of assets)void load(device,name).then(m=>models.set(name,m)).catch(e=>console.warn("Character fallback",name,e));
   const actualProps=new Map<number,Mesh>();
+  let rightArm:Mesh|undefined,leftArm:Mesh|undefined;
+  void loadStaticMesh(device,"/assets/characters/view-right.glb").then(m=>rightArm=m).catch(e=>console.warn("Right viewmodel fallback",e));
+  void loadStaticMesh(device,"/assets/characters/view-left.glb").then(m=>leftArm=m).catch(e=>console.warn("Left viewmodel fallback",e));
   for(let i=0;i<weaponVisuals.length;i++)void loadWeapon(device,i).then(m=>actualProps.set(i,m)).catch(e=>console.warn("Weapon fallback",i,e));
   function submit(mesh:Mesh, matrices:Matrix[], firstPerson=false, tint?:V){
     const slot=count++;const start=slot*stride/4;
@@ -189,10 +197,18 @@ export async function makeCharacterRenderer(device:GPUDevice, module:GPUShaderMo
   }
   return {
     reset(){pending.length=0;viewModels.length=0;count=0;},
-    weapon(index:number,x:number,y:number,z:number):boolean{
+    weapon(index:number,x:number,y:number,z:number,pitch=0,roll=0):boolean{
       const mesh=actualProps.get(index);
-      if(!mesh||count>=MAX_ACTORS*2+1)return false;
-      submit(mesh,[trs([x,y,z],[0,0,0,1],[.84,.84,.84])],true);
+      if(!mesh||count>=MAX_ACTORS*2+3)return false;
+      submit(mesh,[viewTransform(x,y,z,pitch,roll)],true);
+      return true;
+    },
+    arms(x:number,y:number,z:number,pitch:number,roll:number,support:number,reload:number,sidearm:boolean):boolean{
+      if(!rightArm||!leftArm||count+2>MAX_ACTORS*2+3)return false;
+      const view=viewTransform(x,y,z,pitch,roll);
+      const hand=(dx:number,dy:number,dz:number,angle=0)=>trs([dx,dy,dz],[0,0,Math.sin(angle/2),Math.cos(angle/2)],[1,1,1]);
+      submit(rightArm,[mul(view,hand(.09,-.16,.19))],true);
+      submit(leftArm,[mul(view,hand(sidearm?-.065:-.09-reload*.10,-.12-reload*.14,support+reload*.20,-reload*.38))],true);
       return true;
     },
     actor(key:object, kind:number, x:number,y:number,z:number,yaw:number,height:number,clip:string,dt:number,weapon:number,tint?:V):boolean{

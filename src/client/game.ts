@@ -2130,14 +2130,14 @@ struct SkyOut{@builtin(position) pos:vec4<f32>,@location(0) uv:vec2<f32>};
 
   // Local render state, not replicated or used by the game simulation.
   let visualCorpses: LegacyValue[] = [];
-  const actorMotion = new WeakMap<object, { x: number; z: number; at: number; gait: number; blend: number; speed: number; yaw: number }>();
+  const actorMotion = new WeakMap<object, { x: number; z: number; at: number; gait: number; blend: number; speed: number; yaw: number; aiming: boolean; aimChanged: number }>();
   function robot(e: LegacyValue) {
     const s = e.type.scale, col = e.type.color;
     const targetYaw = e.yaw ?? Math.atan2(player.x - e.x, player.z - e.z);
     const now = performance.now();
     let m = actorMotion.get(e);
     if (!m) {
-      m = { x: e.x, z: e.z, at: now, gait: e.phase || 0, blend: 0, speed: 0, yaw: targetYaw };
+      m = { x: e.x, z: e.z, at: now, gait: e.phase || 0, blend: 0, speed: 0, yaw: targetYaw, aiming: false, aimChanged: -Infinity };
       actorMotion.set(e, m);
     }
     const dt = Math.min(0.1, Math.max(0, (now - m.at) / 1000));
@@ -2164,10 +2164,13 @@ struct SkyOut{@builtin(position) pos:vec4<f32>,@location(0) uv:vec2<f32>};
     const typeIndex = types.indexOf(e.type);
     const modelIndex = e.isPeerPlayer ? 0 : e.botType !== undefined ? e.botType + 1 : e.boss ? 6 : e.guard ? 7 : Math.max(0, typeIndex) + 1;
     const airborne = e.airV !== undefined || (e.state && e.state !== "ground" && e.state !== "landed");
+    const aiming=e.aimUntil>now;
+    if(aiming!==m.aiming){m.aiming=aiming;m.aimChanged=now;}
     const clip = e.corpse ? "Death" : airborne ? "Jump" : e.shotUntil > now ? "Shoot" :
       e.reloadUntil > now ? "Reload" : (e.hurt > 0 || e.hitUntil > now) ? "Hit" :
-      m.speed > 4.0 ? (e.aimUntil > now ? "Aim_Walk" : "Run") :
-      m.speed > .20 ? (e.aimUntil > now ? "Aim_Walk" : "Walk") : e.aimUntil > now ? "Aim_Hold" : "Idle";
+      m.speed > 4.0 ? (aiming ? "Aim_Walk" : "Run") :
+      m.speed > .20 ? (aiming ? "Aim_Walk" : "Walk") :
+      now-m.aimChanged<360 ? (aiming?"Aim_In":"Aim_Out") : aiming?"Aim_Hold":"Idle";
     const rendered = near && !!gl.characterRenderer?.actor(
       e, modelIndex, e.x, e.floor || 0, e.z, ang, e.modelHeight ?? 1.75*s, clip, dt, e.weapon ?? 0, e.isPeerPlayer ? e.type.color : undefined,
     );
@@ -2268,11 +2271,17 @@ struct SkyOut{@builtin(position) pos:vec4<f32>,@location(0) uv:vec2<f32>};
             wave: [330, 800, 0.3, 0.06],
             pickup: [650, 1100, 0.15, 0.05],
             swing: [210, 75, 0.15, 0.035],
+            titan: [110, 42, .075, .055],
+            nova: [530, 75, .32, .095],
+            plasma: [770, 230, .17, .062],
+            pulse: [1150, 130, .25, .085],
+            shock: [330, 100, .20, .075],
+            inferno: [90, 35, .14, .065],
           } as LegacyValue
         )[kind];
       if (!v) return;
       o.type =
-        kind === "shot" || kind === "shotgun" || kind === "precision"
+        kind === "shot" || kind === "shotgun" || kind === "precision" || kind === "titan" || kind === "inferno"
           ? "sawtooth"
           : "triangle";
       o.frequency.setValueAtTime(v[0], t);
@@ -2979,7 +2988,7 @@ struct SkyOut{@builtin(position) pos:vec4<f32>,@location(0) uv:vec2<f32>};
     p.cool = w.delay * (p.rapid > 0 ? 0.52 : 1);
     p.recoil = w.pellets > 1 || w.dmg >= 100 ? 0.18 : 0.08;
     p.muzzle = 0.055;
-    sfx(w.zooms ? "precision" : w.pellets > 1 ? "shotgun" : "shot");
+    sfx(shotSound(p.weapon));
     let o = [p.x, p.y, p.z],
       cone = accuracy(p, w as LegacyValue),
       yaw = p.yaw,
@@ -3036,7 +3045,7 @@ struct SkyOut{@builtin(position) pos:vec4<f32>,@location(0) uv:vec2<f32>};
         }
       }
       let end = o.map((v, j) => v + d[j] * t);
-      if (i === 0) traces.push({ x: end[0], y: end[1], z: end[2], t: 0.07 });
+      if (i === 0) traces.push({ x: end[0], y: end[1], z: end[2], t: 0.07, color: specialFX[p.weapon]?.color });
       if (target) {
         let amount = weaponDamage(w, t, head, target.boss, p.insta > 0);
         target.hp -= amount;
@@ -3871,7 +3880,20 @@ struct SkyOut{@builtin(position) pos:vec4<f32>,@location(0) uv:vec2<f32>};
     m!.lineTo(q(p.x) + Math.sin(p.yaw) * 8, q(p.z) - Math.cos(p.yaw) * 8);
     m!.stroke();
   }
-  let visualAim = 0, visualAimAt = 0;
+  let visualAim = 0, visualAimAt = 0, visualSprint = 0, visualEquip = 0, visualWeapon = -1, viewPhase = 0;
+  // Presentation only; these presets never alter server-side damage or input.
+  const specialFX: Record<number,{color:number[];size:number;length:number;sound:string}> = {
+    15:{color:[1,.46,.12],size:.19,length:.32,sound:"titan"},
+    16:{color:[.20,.85,1],size:.28,length:.42,sound:"nova"},
+    17:{color:[.68,.24,1],size:.20,length:.30,sound:"plasma"},
+    18:{color:[.52,.92,1],size:.105,length:.70,sound:"pulse"},
+    19:{color:[.32,1,.44],size:.26,length:.24,sound:"shock"},
+    20:{color:[1,.31,.08],size:.27,length:.40,sound:"inferno"},
+  };
+  function shotSound(id:number){
+    const w=weapons[id];
+    return specialFX[id]?.sound??(w.zooms?"precision":w.pellets>1?"shotgun":"shot");
+  }
   function gun() {
     const p = player, k = p.weapon, v = weaponVisuals[k];
     if (!v) return;
@@ -3881,16 +3903,24 @@ struct SkyOut{@builtin(position) pos:vec4<f32>,@location(0) uv:vec2<f32>};
     const dt = Math.min(.1, Math.max(0, (now - visualAimAt) / 1000));
     visualAimAt = now;
     visualAim += ((aim ? 1 : 0) - visualAim) * (1 - Math.exp(-dt * 16));
-    const sway = bob * (.6 - .48 * visualAim);
-    const x = .31 * (1 - visualAim) + sway,
-      y = -.32 + .16 * visualAim + bob * (1 - .7 * visualAim) - reload * .34 - (p.sprint ? .13 : 0),
-      z = -0.78 + recoil;
+    if(visualWeapon!==k){visualWeapon=k;visualEquip=1;}
+    visualEquip=Math.max(0,visualEquip-dt*4.5);
+    visualSprint+=((p.sprint?1:0)-visualSprint)*(1-Math.exp(-dt*12));
+    viewPhase+=dt*(p.moving?(p.sprint?13:8):1.4);
+    const sway = bob * (.6 - .48 * visualAim)+Math.sin(viewPhase)*.008*(1-visualAim);
+    const x = .31 * (1 - visualAim) + sway + visualSprint*.07,
+      y = -.32 + .16 * visualAim + bob * (1 - .7 * visualAim) - reload * .24 - visualSprint*.12 - visualEquip*.22,
+      z = -0.78 + recoil + visualEquip*.06;
+    const pitch=-reload*.36-visualSprint*.22-visualEquip*.36+recoil*.35;
+    const roll=reload*.38+visualSprint*.14+visualEquip*.18+Math.sin(viewPhase)*.016*(1-visualAim);
     const part = (dx: number, dy: number, dz: number, w: number, h: number, d: number, c: LegacyValue, glow = 0) =>
       box(x + dx * .84, y + dy * .84, z + dz * .84, w * .84, h * .84, d * .84, c, 0, glow);
-    if (!gl.characterRenderer?.weapon(k, x, y, z))
+    if (!gl.characterRenderer?.weapon(k, x, y, z, pitch, roll))
       for (const [px, py, pz, w, h, d, material] of v.parts)
         part(px, py, pz, w, h, d, visualPalette[material]);
-    // Hands follow the same view transform and remain attached during movement.
+    // Blender hands share the same transform as the viewmodel and animate independently during reload.
+    if (!gl.characterRenderer?.arms(x,y,z,pitch,roll,v.hold,reload,v.kind==="sidearm")) {
+    // Procedural fallback for software/WebGL devices and asset loading.
     const glove = [0.13, .15, .14], sleeve = [.23, .25, .23], pad = [.20, .22, .21];
     part(.09, -.16, .19, .17, .18, .22, glove);
     part(.14, -.21, .35, .18, .17, .34, sleeve);
@@ -3899,9 +3929,16 @@ struct SkyOut{@builtin(position) pos:vec4<f32>,@location(0) uv:vec2<f32>};
     part(-.09, -.12 - reload * .09, supportZ, .17, .15, .22, glove);
     part(-.16, -.19 - reload * .09, supportZ + .18, .18, .16, .32, sleeve);
     part(-.13, -.09 - reload * .09, supportZ, .09, .07, .16, pad);
+    }
     if (p.muzzle > 0) {
-      part(0, .035, v.tip - .12, .15, .15, .25, [1, .65, .23], 1);
-      part(0, .035, v.tip - .21, .065, .065, .28, [1, .95, .75], 1);
+      const fx=specialFX[k]??{color:[1,.65,.23],size:.15,length:.25};
+      // Presentation follows the weapon even while its pose is blending.
+      const flashZ=v.tip-.12, cy=Math.cos(roll),sy=Math.sin(roll),cp=Math.cos(pitch),sp=Math.sin(pitch);
+      const rotatedY=.035*cp-flashZ*sp,rotatedZ=.035*sp+flashZ*cp;
+      part(-rotatedY*sy,rotatedY*cy,rotatedZ,fx.size,fx.size,fx.length,fx.color,1);
+      part(-rotatedY*sy,rotatedY*cy,rotatedZ-.10,fx.size*.42,fx.size*.42,fx.length*.72,[1,.96,.85],1);
+      if(k===19||k===17) for(const side of [-1,1])
+        part(side*fx.size*.65,rotatedY,rotatedZ,fx.size*.25,fx.size*.25,fx.length*.7,fx.color,1);
     }
   }
   function render() {
@@ -4068,7 +4105,7 @@ struct SkyOut{@builtin(position) pos:vec4<f32>,@location(0) uv:vec2<f32>};
         );
       for (let s of sparks) box(s.x, s.y, s.z, 0.055, 0.055, 0.055, s.c, 0, 1);
       for (let t of traces)
-        box(t.x, t.y, t.z, 0.08, 0.08, 0.08, [1, 0.9, 0.45], 0, 1);
+        box(t.x, t.y, t.z, 0.08, 0.08, 0.08, t.color??[1, 0.9, 0.45], 0, 1);
       gl.clear(gl.DEPTH_BUFFER_BIT);
       gl.uniformMatrix4fv(
         U.uVP,
@@ -6587,7 +6624,7 @@ struct SkyOut{@builtin(position) pos:vec4<f32>,@location(0) uv:vec2<f32>};
         p.muzzle = 0.055;
         p.recoil = w.pellets > 1 ? 0.18 : 0.08;
         p.bloom = Math.min(0.13, p.bloom + 0.02);
-        sfx(w.zooms ? "precision" : w.pellets > 1 ? "shotgun" : "shot");
+        sfx(shotSound(p.weapon));
       } else if (e.type === "reload" && e.actor === online.id) sfx("reload");
       else if (e.type === "hit" && e.actor === online.id) {
         hit = 0.13;
@@ -6606,7 +6643,7 @@ struct SkyOut{@builtin(position) pos:vec4<f32>,@location(0) uv:vec2<f32>};
         Number.isFinite(e.y) &&
         Number.isFinite(e.z)
       )
-        traces.push({ x: e.x, y: e.y, z: e.z, t: 0.08 });
+        traces.push({ x: e.x, y: e.y, z: e.z, t: 0.08, color: specialFX[e.value]?.color });
     }
     if (s.status === "ended" && mode === "playing") {
       won = s.winner === online.id;
