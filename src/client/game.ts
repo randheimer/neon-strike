@@ -47,6 +47,7 @@ import {
 import { gameKey, mountKeys } from "./keys";
 import { weaponVisuals, visualPalette } from "./weapon-visuals";
 import { characterWGSL, makeCharacterRenderer } from "./character-mesh";
+import { characterHit, onlineActorHeight } from "../shared/character-hitbox";
 import { Online } from "./online";
 import { LocalMotionHistory, PoseBuffer, SnapshotClock, stepLocalMotion } from "./online-motion";
 import { landing } from "./home";
@@ -1914,6 +1915,7 @@ struct SkyOut{@builtin(position) pos:vec4<f32>,@location(0) uv:vec2<f32>};
     { name: "PRÄZISION", short: "Sniper / DMR", ids: [3, 7, 14] },
     { name: "SCHROTFLINTEN", short: "Shotgun", ids: [2, 8] },
     { name: "MASCHINENGEWEHRE", short: "LMG", ids: [6, 13] },
+    { name: "SPEZIALWAFFEN", short: "Spezial", ids: [15, 16, 17, 18, 19, 20] },
   ];
   let wheelCat = 0;
   let wheelLevel = 0;
@@ -1922,7 +1924,7 @@ struct SkyOut{@builtin(position) pos:vec4<f32>,@location(0) uv:vec2<f32>};
       c = categories.find((c) => c.ids.includes(id))!.short,
       short = c === "Pistole",
       long = c === "Sniper / DMR",
-      heavy = c === "LMG";
+      heavy = c === "LMG" || c === "Spezial";
     let end = short
       ? 91
       : long
@@ -2128,14 +2130,14 @@ struct SkyOut{@builtin(position) pos:vec4<f32>,@location(0) uv:vec2<f32>};
 
   // Local render state, not replicated or used by the game simulation.
   let visualCorpses: LegacyValue[] = [];
-  const actorMotion = new WeakMap<object, { x: number; z: number; at: number; gait: number; blend: number; yaw: number }>();
+  const actorMotion = new WeakMap<object, { x: number; z: number; at: number; gait: number; blend: number; speed: number; yaw: number }>();
   function robot(e: LegacyValue) {
     const s = e.type.scale, col = e.type.color;
     const targetYaw = e.yaw ?? Math.atan2(player.x - e.x, player.z - e.z);
     const now = performance.now();
     let m = actorMotion.get(e);
     if (!m) {
-      m = { x: e.x, z: e.z, at: now, gait: e.phase || 0, blend: 0, yaw: targetYaw };
+      m = { x: e.x, z: e.z, at: now, gait: e.phase || 0, blend: 0, speed: 0, yaw: targetYaw };
       actorMotion.set(e, m);
     }
     const dt = Math.min(0.1, Math.max(0, (now - m.at) / 1000));
@@ -2143,6 +2145,7 @@ struct SkyOut{@builtin(position) pos:vec4<f32>,@location(0) uv:vec2<f32>};
     if (dt > 0) {
       const grounded = e.airV === undefined && (e.state === undefined || e.state === "ground" || e.state === "landed");
       const moving = travel < 3 && grounded;
+      m.speed += ((moving ? travel / dt : 0) - m.speed) * Math.min(1, dt * 13);
       m.blend += ((moving ? Math.min(1, travel / dt / 2.4) : 0) - m.blend) * Math.min(1, dt * 13);
       if (moving) m.gait = (m.gait + travel * 7.5 / s) % (Math.PI * 2);
       m.yaw += Math.atan2(Math.sin(targetYaw - m.yaw), Math.cos(targetYaw - m.yaw)) * Math.min(1, dt * 18);
@@ -2159,14 +2162,14 @@ struct SkyOut{@builtin(position) pos:vec4<f32>,@location(0) uv:vec2<f32>};
         e.z + (-si * x + co * z) * s, w * s, h * s, d * s, c, ang, glow);
     }
     const typeIndex = types.indexOf(e.type);
-    const modelIndex = e.boss ? 6 : e.guard ? 7 : e.isPeerPlayer ? 0 : Math.max(0, typeIndex) + 1;
+    const modelIndex = e.isPeerPlayer ? 0 : e.botType !== undefined ? e.botType + 1 : e.boss ? 6 : e.guard ? 7 : Math.max(0, typeIndex) + 1;
     const airborne = e.airV !== undefined || (e.state && e.state !== "ground" && e.state !== "landed");
     const clip = e.corpse ? "Death" : airborne ? "Jump" : e.shotUntil > now ? "Shoot" :
       e.reloadUntil > now ? "Reload" : (e.hurt > 0 || e.hitUntil > now) ? "Hit" :
-      m.blend > .65 ? (e.aimUntil > now ? "Aim_Walk" : "Run") :
-      m.blend > .08 ? "Walk" : e.aimUntil > now ? "Aim_Hold" : "Idle";
+      m.speed > 4.0 ? (e.aimUntil > now ? "Aim_Walk" : "Run") :
+      m.speed > .20 ? (e.aimUntil > now ? "Aim_Walk" : "Walk") : e.aimUntil > now ? "Aim_Hold" : "Idle";
     const rendered = near && !!gl.characterRenderer?.actor(
-      e, modelIndex, e.x, e.floor || 0, e.z, ang, s, clip, dt, e.weapon ?? 0, e.isPeerPlayer ? e.type.color : undefined,
+      e, modelIndex, e.x, e.floor || 0, e.z, ang, e.modelHeight ?? 1.75*s, clip, dt, e.weapon ?? 0, e.isPeerPlayer ? e.type.color : undefined,
     );
     if (e.corpse) return;
     if (!rendered) {
@@ -2843,35 +2846,14 @@ struct SkyOut{@builtin(position) pos:vec4<f32>,@location(0) uv:vec2<f32>};
         Math.abs(o[2] - e.z) > limit + 2
       )
         continue;
-      let s = e.type.scale,
-        f = e.floor || 0,
-        h = rayBox(
-          o,
-          d,
-          e.x,
-          1.52 * s + f,
-          e.z,
-          0.52 * s,
-          0.43 * s,
-          0.52 * s,
-          limit,
-        ),
-        r = rayBox(
-          o,
-          d,
-          e.x,
-          0.67 * s + f,
-          e.z,
-          0.9 * s,
-          1.3 * s,
-          0.75 * s,
-          limit,
-        ),
-        v = Math.min(h, r);
+      const kind = e.botType ?? (e.boss ? 5 : e.guard ? 6 : types.indexOf(e.type));
+      const yaw = e.yaw ?? Math.atan2(player.x-e.x,player.z-e.z);
+      const region = characterHit(o,d,e.x,e.floor||0,e.z,yaw,e.modelHeight??1.75*e.type.scale,kind,limit);
+      const v = region.distance;
       if (v < t) {
         t = v;
         target = e;
-        head = h <= r;
+        head = region.head;
       }
     }
     return { t, target, head };
@@ -3043,24 +3025,14 @@ struct SkyOut{@builtin(position) pos:vec4<f32>,@location(0) uv:vec2<f32>};
         target: LegacyValue = null,
         head = false;
       for (let e of enemies) {
-        let s = e.type.scale,
-          f = e.floor || 0,
-          h = rayBox(
-            o,
-            d,
-            e.x,
-            1.52 * s + f,
-            e.z,
-            0.52 * s,
-            0.43 * s,
-            0.52 * s,
-          ),
-          r = rayBox(o, d, e.x, 0.67 * s + f, e.z, 0.9 * s, 1.3 * s, 0.75 * s),
-          v = Math.min(h, r);
+        const kind = e.botType ?? (e.boss ? 5 : e.guard ? 6 : types.indexOf(e.type));
+      const yaw = e.yaw ?? Math.atan2(player.x-e.x,player.z-e.z);
+      const region = characterHit(o,d,e.x,e.floor||0,e.z,yaw,e.modelHeight??1.75*e.type.scale,kind,t);
+      const v = region.distance;
         if (v < t) {
           t = v;
           target = e;
-          head = h <= r;
+          head = region.head;
         }
       }
       let end = o.map((v, j) => v + d[j] * t);
@@ -6315,13 +6287,16 @@ struct SkyOut{@builtin(position) pos:vec4<f32>,@location(0) uv:vec2<f32>};
   }
   function peerRobot(e: LegacyValue) {
     const phase = (e.id % 40) * 0.31,
-      kind = e.botType ?? (e.bot ? e.id % types.length : 2);
+      namedKind = [...types,bossType,guardType].findIndex(t => e.name === t.name || String(e.name??"").startsWith(t.name+" ")),
+      kind = e.botType ?? (e.bot ? (namedKind>=0?namedKind:e.id%types.length) : -1);
+    const modelHeight = onlineActorHeight(e.bot?kind:undefined);
+    const originalType = [...types,bossType,guardType][kind] ?? types[0];
     const type = e.bot
-      ? types[kind % types.length]
+      ? { ...originalType, scale: modelHeight/1.75 }
       : {
           ...types[2],
           hp: 100,
-          scale: 1,
+          scale: modelHeight/1.75,
           color: e.team % 2 === 0 ? [0.34, 0.73, 1] : [0.97, 0.55, 0.31],
         };
     const heading = Math.PI - e.yaw;
@@ -6337,8 +6312,11 @@ struct SkyOut{@builtin(position) pos:vec4<f32>,@location(0) uv:vec2<f32>};
       max: e.maxHp ?? type.hp,
       netId: e.id,
       isPeerPlayer: !e.bot,
+      botType: e.bot?kind:undefined,
+      modelHeight,
       weapon: e.weapon,
-      boss: e.boss,
+      boss: e.bot&&kind===5,
+      guard: e.bot&&kind===6,
       state: e.phase,
     };
   }
@@ -6397,6 +6375,7 @@ struct SkyOut{@builtin(position) pos:vec4<f32>,@location(0) uv:vec2<f32>};
         prior.view.phase = e.phase;
         prior.view.name = e.name;
         if (previous.team !== e.team) prior.ghost.type = peerRobot(e).type;
+        if (previous.weapon===e.weapon && e.mag<previous.mag) {prior.ghost.shotUntil=performance.now()+300;prior.ghost.aimUntil=performance.now()+900;}
         if (e.hp < prior.ghost.hp) prior.ghost.hitUntil=performance.now()+220;
         prior.ghost.hp = e.hp;
         prior.ghost.max = e.maxHp ?? prior.ghost.type.hp;

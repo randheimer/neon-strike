@@ -27,11 +27,11 @@ test("runtime GLB loader and animation palettes for every character and weapon",
     for(let i=0;i<100;i++){
       r.reset();actors=0;props=0;
       for(let j=0;j<8;j++)if(r.actor(keys[j],j,j*2,0,0,0,1,"Idle",.01,0))actors++;
-      for(let j=0;j<15;j++)if(r.weapon(j,0,0,0))props++;
-      if(actors===8&&props===15)break;
+      for(let j=0;j<21;j++)if(r.weapon(j,0,0,0))props++;
+      if(actors===8&&props===21)break;
       await Bun.sleep(20);
     }
-    expect(actors).toBe(8);expect(props).toBe(15);
+    expect(actors).toBe(8);expect(props).toBe(21);
     const key={};
     r.reset();expect(r.actor(key,0,0,0,0,0,1,"Walk",.05,0)).toBe(true);r.upload();
     const before=latest!.slice();

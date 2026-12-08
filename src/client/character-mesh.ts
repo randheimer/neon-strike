@@ -5,7 +5,7 @@ type Matrix = Float32Array;
 type Clip = { duration: number; channels: { node: number; path: string; times: V; values: V; size: number; step: boolean }[] };
 type Node = { name?: string; children?: number[]; translation?: V; rotation?: V; scale?: V; matrix?: V };
 type TRS = { t: V; r: V; s: V };
-type Model = { mesh: Mesh; nodes: Node[]; parents: number[]; joints: number[]; inverse: V; clips: Map<string, Clip>; socket: number };
+type Model = { mesh: Mesh; nodes: Node[]; parents: number[]; joints: number[]; inverse: V; clips: Map<string, Clip>; socket: number; height: number; minY: number };
 type Mesh = { vertex: GPUBuffer; index: GPUBuffer; count: number };
 type Draw = { mesh: Mesh; slot: number };
 type PoseState = { clip: string; time: number; previous: TRS[] | null; lastPose: TRS[]; blend: number };
@@ -82,8 +82,10 @@ async function readGLB(url:string){
 async function load(device:GPUDevice,name:string):Promise<Model>{
   const {j,accessor}=await readGLB("/assets/characters/"+name+".glb");
   const vertices:number[]=[], indices:number[]=[];
+  let minY=Infinity,maxY=-Infinity;
   for(const p of j.meshes[0].primitives){
     const a=p.attributes, pos=accessor(a.POSITION), normal=accessor(a.NORMAL), joints=accessor(a.JOINTS_0), weights=accessor(a.WEIGHTS_0), color=j.materials[p.material].pbrMetallicRoughness.baseColorFactor;
+    for(let i=1;i<pos.length;i+=3){minY=Math.min(minY,pos[i]);maxY=Math.max(maxY,pos[i]);}
     const offset=vertices.length/10;
     const accent=String(j.materials[p.material].name).includes("team accent")?.5:0;
     for(let k=0;k<pos.length/3;k++){
@@ -107,7 +109,7 @@ async function load(device:GPUDevice,name:string):Promise<Model>{
     clips.set(anim.name,{channels,duration:Math.max(...channels.map((c:any)=>c.times[c.times.length-1]))});
   }
   const socket=nodes.findIndex(n=>n.name==="weapon_socket");
-  return {mesh:upload(device,new Float32Array(vertices),new Uint32Array(indices)),nodes,parents,joints:skin.joints,inverse:accessor(skin.inverseBindMatrices),clips,socket};
+  return {mesh:upload(device,new Float32Array(vertices),new Uint32Array(indices)),nodes,parents,joints:skin.joints,inverse:accessor(skin.inverseBindMatrices),clips,socket,height:maxY-minY,minY};
 }
 async function loadWeapon(device:GPUDevice,index:number):Promise<Mesh>{
   const {j,accessor}=await readGLB("/assets/weapons/"+String(index).padStart(2,"0")+".glb");
@@ -193,7 +195,7 @@ export async function makeCharacterRenderer(device:GPUDevice, module:GPUShaderMo
       submit(mesh,[trs([x,y,z],[0,0,0,1],[.84,.84,.84])],true);
       return true;
     },
-    actor(key:object, kind:number, x:number,y:number,z:number,yaw:number,scale:number,clip:string,dt:number,weapon:number,tint?:V):boolean{
+    actor(key:object, kind:number, x:number,y:number,z:number,yaw:number,height:number,clip:string,dt:number,weapon:number,tint?:V):boolean{
       const model=models.get(assets[kind]);if(!model||count+2>MAX_ACTORS*2)return false;
       let state=states.get(key);
       if(!state){state={clip,time:0,previous:null,lastPose:sample(model,clip,0),blend:1};states.set(key,state);}
@@ -203,13 +205,14 @@ export async function makeCharacterRenderer(device:GPUDevice, module:GPUShaderMo
       if(state.previous&&state.blend<1)local=local.map((p,i)=>{const a=state!.previous![i];return {t:lerp(a.t,p.t,state!.blend),r:quat(a.r,p.r,state!.blend),s:lerp(a.s,p.s,state!.blend)};});
       else state.previous=null;
       state.lastPose=local;
-      const world=trs([x,y,z],[0,Math.sin(yaw/2),0,Math.cos(yaw/2)],[scale,scale,scale]);
+      const scale=height/Math.max(.1,model.height);
+      const world=trs([x,y-model.minY*scale,z],[0,Math.sin(yaw/2),0,Math.cos(yaw/2)],[scale,scale,scale]);
       const globals:Matrix[]=[];
       const calc=(i:number):Matrix=>{
         if(globals[i])return globals[i];
         const p=local[i],n=model.nodes[i];
-        // Ignore the exported armature object's display scale: gameplay controls height.
-        const m=n.name?.endsWith(" Rig")?ident():n.matrix?new Float32Array(n.matrix):trs(p.t,p.r,p.s);
+        // Preserve the exported armature scale so its inverse bind matrices cancel correctly.
+        const m=n.matrix?new Float32Array(n.matrix):trs(p.t,p.r,p.s);
         return globals[i]=mul(model.parents[i]<0?world:calc(model.parents[i]),m);
       };
       submit(model.mesh,model.joints.map((j,i)=>mul(calc(j),model.inverse.slice(i*16,i*16+16))),false,tint);
