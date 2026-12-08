@@ -33,6 +33,10 @@ test('verified identity, guest cookie, reconnect, only public pre-match join via
  }
  try {
    expect((await fetch(base+'/')).headers.get('set-cookie')).toContain('p=guest');
+   expect((await fetch(base+'/api/portal/identity')).status).toBe(401);
+   const browserIdentity=await fetch(base+'/api/portal/identity',{headers:{cookie:'p=guest'}});
+   expect(browserIdentity.headers.get('cache-control')).toBe('no-store');
+   expect(await browserIdentity.json()).toEqual({enabled:true,account:{name:'Verified guest',kind:'guest'},passwordRequired:false});
    await expect(connect('invalid')).rejects.toThrow('Socket upgrade rejected');
    const h=await connect('host'),g=await connect('guest'),a=await connect('another');
    expect(h.welcome.profile.name).toBe('Verified host');

@@ -72,6 +72,10 @@ export class Online {
   private pingTimer?: ReturnType<typeof setInterval>;
   private retryTimer?: ReturnType<typeof setTimeout>;
   private retries = 0;
+  private portalMode:'checking'|'standalone'|'portal'|'unavailable'='checking';
+  private portalDisplayName='';
+  private portalPasswordRequired=false;
+  private portalCheck?:Promise<void>;
   private name = '';
   private password = '';
   private ui?: HTMLElement;
@@ -125,7 +129,7 @@ export class Online {
 
   connect(rawName: string, password = '') {
     const name = rawName.trim();
-    if (name.length < 2 || name.length > 24) { this.error('Spielername: 2 bis 24 Zeichen.'); return; }
+    if ((name.length < 2 && this.portalMode!=='portal') || name.length > 24) { this.error('Spielername: 2 bis 24 Zeichen.'); return; }
     const url = new URL('./ws', import.meta.url);
     url.protocol = location.protocol === 'https:' ? 'wss:' : 'ws:';
     this.close(url.href !== this.endpoint || name !== this.name);
@@ -282,9 +286,32 @@ export class Online {
   }
   configure(fields: LobbyChange) { this.send({type:'configure',...fields}); }
 
+  private checkPortal():Promise<void>{
+    if(this.portalCheck)return this.portalCheck;
+    this.portalMode='checking';
+    this.paint();
+    this.portalCheck=(async()=>{
+      try{
+        const response=await fetch(new URL('./api/portal/identity',import.meta.url),{credentials:'same-origin',cache:'no-store',signal:AbortSignal.timeout(6000)});
+        if(!response.ok)throw Error('Portal identity unavailable');
+        const result=await response.json() as {enabled:boolean;account?:{name:string};passwordRequired?:boolean};
+        if(result.enabled===false)this.portalMode='standalone';
+        else if(result.enabled===true&&typeof result.account?.name==='string'&&result.account.name){
+          this.portalDisplayName=result.account.name;
+          this.portalPasswordRequired=result.passwordRequired===true;
+          this.portalMode='portal';
+          if(!this.portalPasswordRequired&&this.state==='idle'&&this.ui?.isConnected)this.connect(this.portalDisplayName);
+        }else throw Error('Invalid portal response');
+      }catch{this.portalMode='unavailable';}
+      finally{this.portalCheck=undefined;this.paint();}
+    })();
+    return this.portalCheck;
+  }
+
   mount(element: HTMLElement, maps: string[], selectedMap: number, selectedMode: string, enter: ()=>void, page?: OnlinePage, preview?: MapPreview) {
     this.ui=element; this.screen=undefined; this.maps=maps; this.mapDefault=selectedMap; this.modeDefault=modes.some(([id])=>id===selectedMode)?selectedMode:"timed"; this.enter=enter;
     if(preview) this.preview=preview;
+    if(this.portalMode==='checking'&&!this.portalCheck)void this.checkPortal();
     this.page=this.screenFor(page??this.page);
     this.paint();
   }
@@ -308,7 +335,7 @@ export class Online {
     this.screen=this.page;
     const nav: Array<[OnlinePage,string]> = [[this.room?'lobby':'rooms',this.room?'Meine Lobby':'Lobbys'],['stats','Rangliste']];
     const title = this.page==='stats'?'Rangliste':this.page==='lobby'?'Meine Lobby':'Multiplayer';
-    const intro = this.page==='network'?'Melde dich mit deinem Spielernamen an.':this.page==='stats'?'Die besten Spieler auf diesem Server.':'';
+    const intro = this.page==='network'&&this.portalMode==='standalone'?'Melde dich mit deinem Spielernamen an.':this.page==='stats'?'Die besten Spieler auf diesem Server.':'';
     root.innerHTML=`<section class="ns-online" data-net-screen="${this.page}">
       <header class="ns-online-title"><div><h1 data-net-heading tabindex="-1">${title}</h1>${intro?`<p>${intro}</p>`:''}</div>
       <div class="ns-connection"><span data-net-status role="status"></span>${this.connected?'<button class="ns-nav-end" data-net-act="disconnect">Trennen</button>':''}</div></header>
@@ -317,7 +344,14 @@ export class Online {
     </section>`;
     const content=root.querySelector<HTMLElement>('[data-online-content]');
     if(!content) return;
-    if(this.page==='network') {
+    if(this.page==='network'&&this.portalMode!=='standalone'){
+      if(this.portalMode==='checking')content.innerHTML='<section class="ns-online-card ns-name-gate" role="status"><h2>Portal-Profil wird geprüft</h2><p>Die Verbindung wird vorbereitet.</p></section>';
+      else if(this.portalMode==='unavailable')content.innerHTML='<section class="ns-online-card ns-name-gate"><h2>Portal-Anmeldung fehlt</h2><p>Öffne das Spieleportal oder versuche es erneut.</p><button type="button" class="primary" data-net-act="retry-portal">Erneut prüfen</button></section>';
+      else {
+        const input=this.portalPasswordRequired?'<label>Serverpasswort<input name="password" type="password" autocomplete="off" required></label>':'';
+        content.innerHTML='<form class="ns-online-card ns-name-gate" data-net-connect><span class="eyebrow">PORTAL-PROFIL</span><h2>'+text(this.portalDisplayName)+'</h2><p>Du spielst mit deinem Namen aus dem Portal.</p>'+input+'<div class="ns-name-actions"><button class="primary" data-net-connect-submit>Verbinden</button><button type="button" data-net-act="cancel-connect" hidden>Abbrechen</button></div></form>';
+      }
+    } else if(this.page==='network') {
       content.innerHTML=`<form class="ns-online-card ns-name-gate" data-net-connect><span class="eyebrow">DEIN SPIELERPROFIL</span><h2>Wie heißt du?</h2><p>Unter diesem Namen sehen dich andere in der Lobby und im Match.</p><label>Spielername<input name="name" required minlength="2" maxlength="24" autocomplete="nickname" value="${text(this.name||storage('ns-online-name'))}"></label><label data-net-server-password hidden>Serverpasswort<input name="password" type="password" autocomplete="off" disabled></label><div class="ns-name-actions"><button class="primary" data-net-connect-submit>Weiter</button><button type="button" data-net-act="cancel-connect" hidden>Abbrechen</button></div><small>Dein Name wird auf diesem Gerät gespeichert.</small></form>`;
       void this.checkPasswordRequirement(content);
     } else if (this.page==='rooms') {
@@ -368,7 +402,7 @@ export class Online {
       if(!(form instanceof HTMLFormElement)) return;
       e.preventDefault(); const f=new FormData(form);
       if('netConnect' in form.dataset) {
-        if(this.state==='idle') this.connect(String(f.get('name')??''),String(f.get('password')??''));
+        if(this.state==='idle') this.connect(this.portalMode==='portal'?this.portalDisplayName:String(f.get('name')??''),String(f.get('password')??''));
       }
       else if('netJoin' in form.dataset) this.join(String(f.get('code')??''));
       else if('netCreate' in form.dataset) {
@@ -442,6 +476,7 @@ export class Online {
       case 'refresh': this.requestRooms(); break;
       case 'stats': void this.stats(); break;
       case 'leave': this.requestRoom('leave',{type:'leave'}); break;
+      case 'retry-portal': void this.checkPortal();break;
       case 'disconnect': this.close(); this.lastError=''; this.changed(); break;
       case 'cancel-connect': this.close(false); this.lastError=''; this.changed(); break;
       case 'ready': if(me) this.send({type:'ready',ready:!me.ready}); break;
@@ -463,8 +498,10 @@ export class Online {
   public async joinFromPortal(raw:string):Promise<boolean>{
     const code=typeof raw==='string'?raw.trim().toUpperCase():'';
     if(!/^[A-F0-9]{8}$/.test(code)||this.joinedGame||this.portalJoinRequest)return false;
+    if(this.portalMode==='checking')await this.checkPortal();
+    if(this.portalMode!=='portal')return false;
     if(!this.connected){
-      if(this.state==='idle')this.connect(this.name||'Portal-Spieler',this.password);
+      if(this.state==='idle')this.connect(this.portalDisplayName,this.password);
       const end=Date.now()+5000;
       while(!this.connected&&this.state!=='idle'&&Date.now()<end)await new Promise(r=>setTimeout(r,60));
     }
