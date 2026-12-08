@@ -18,3 +18,9 @@
 Mausempfindlichkeit und Spielton werden auf diesem Browser je servergeprüftem Portal-Profil gespeichert. Ohne ein solches Profil verwendet das Spiel getrennte lokale Einstellungen. Grafik und Anzeige bleiben gerätebezogen; keine Cloud-Synchronisierung der Spiel-Einstellungen.
 
 Nach bun run build kann der optionale WebGPU-Browsertest mit bun tools/viewmodel-browser.ts <Chromium- oder Brave-Pfad> gestartet werden. Er nutzt nur einen privaten Loopback-Server und prüft das Waffenmodell im Leerlauf, die Schusseffekte sowie die Pause-Einstellungen.
+
+## Multiplayer-Start im Portal
+
+Der Browser prüft den Modus beim Öffnen von Multiplayer über das zum Spiel relative GET ./api/portal/identity. Eine gültige Portal-Sitzung wird automatisch verbunden, sofern kein separates Spiele-Serverpasswort eingestellt ist. Ein separates Serverpasswort wird weiterhin abgefragt, der Portalname nicht. Bei ungültiger Portal-Sitzung ist eine erneute Prüfung verfügbar. Die manuelle Namenseingabe gilt nur für den autonomen Betrieb; die Route antwortet dann mit enabled:false. Die Antwort legt weder interne ID noch Token offen, die maßgebliche Identitätsprüfung erfolgt erneut beim WebSocket-Upgrade.
+
+Optionaler Mount-Test nach bun run build: bun tools/portal-multiplayer-browser.ts <Brave-Pfad> <overlay-gateway.ts-Pfad>; richtet ausschließlich lokale Testdienste ein.

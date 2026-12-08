@@ -419,6 +419,12 @@ export function startServer(options:Partial<ServerConfig>={}) {
       if(path==='/health'||path.startsWith('/api/')){
         if(req.method!=='GET')return json({error:'Methode nicht erlaubt'},405);
         if(path==='/health')return json({ok:true});
+        if(path==='/api/portal/identity'){
+          if(!portalOrigin)return json({enabled:false});
+          const identity=await portalIdentity(req);
+          if(!identity)return json({enabled:true,error:'Portal-Anmeldung nicht verfügbar.'},401);
+          return json({enabled:true,account:{name:safeText(identity.name,24),kind:identity.kind},passwordRequired:!!cfg.password});
+        }
         if(path==='/api/server')return json({name:cfg.name,tickRate:cfg.tickRate,snapshotRate:cfg.snapshotRate,maxPlayers:cfg.maxPlayers,
           passwordRequired:!!cfg.password,rooms:rooms.size,modes:cfg.modes,mapRotation:cfg.mapRotation,
           tickMs:latestTickMs,uptimeSeconds:Math.floor((Date.now()-createdAt)/1000)});
