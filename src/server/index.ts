@@ -8,7 +8,8 @@ import { PlayerStore, secureEqual, type Profile } from './store';
 import { createMatch } from './simulation';
 import { createAccessGate } from './site-access';
 
-type SocketState={id?:number;opened:number;seen:number;inputAt:number;inputCount:number;
+type PortalIdentity={id:string;name:string;kind:'guest'|'account'};
+type SocketState={portal?:PortalIdentity;id?:number;opened:number;seen:number;inputAt:number;inputCount:number;
   controlAt:number;controlCount:number;bad:number;lastSeq:number;seqOffset:number;previous?:Snapshot};
 type Socket=ServerWebSocket<SocketState>;
 type Player={id:number;profile:Profile;socket?:Socket;room?:string;ready:boolean;team:number;spectating:boolean;expiresAt:number};
@@ -28,6 +29,28 @@ function board(entities:NetEntity[]){return [...entities].sort((a,b)=>b.score-a.
 
 export function startServer(options:Partial<ServerConfig>={}) {
   const cfg=getConfig(options);
+  const portalOrigin=Bun.env.PORTAL_ORIGIN;
+  const portalToken=Bun.env.PORTAL_INTERNAL_TOKEN;
+  if(!!portalOrigin!==!!portalToken)throw new Error('PORTAL_ORIGIN and PORTAL_INTERNAL_TOKEN must be configured together');
+  if(portalOrigin){
+    const u=new URL(portalOrigin);
+    if(!['http:','https:'].includes(u.protocol)||!['127.0.0.1','[::1]','localhost'].includes(u.hostname)||u.username||u.password||u.pathname!=='/'||u.search||u.hash)throw new Error('PORTAL_ORIGIN must be a trusted loopback origin');
+  }
+  const portalFetch=(path:string,req:Request,internal=false)=>{
+    const headers=new Headers();
+    const cookie=req.headers.get('cookie');
+    if(cookie)headers.set('cookie',cookie);
+    if(internal)headers.set('authorization','Bearer '+portalToken);
+    return fetch(new URL(path,portalOrigin!),{headers,redirect:'error',signal:AbortSignal.timeout(2500)});
+  };
+  async function portalIdentity(req:Request):Promise<PortalIdentity|undefined>{
+    try{
+      const answer=await portalFetch('/api/internal/identity',req,true);
+      if(!answer.ok)return;
+      const x=await answer.json() as Partial<PortalIdentity>;
+      if(typeof x.id==='string'&&x.id.length>=1&&x.id.length<=200&&typeof x.name==='string'&&safeText(x.name,24)&&['account','guest'].includes(x.kind??''))return x as PortalIdentity;
+    }catch{}
+  }
   const gatePath=Bun.env.GRID_GAMES_ACCESS_DB;
   const portalPath=Bun.env.GRID_GAMES_PORTAL;
   if(!!gatePath!==!!portalPath) throw new Error('Games access database and portal must be configured together');
@@ -94,8 +117,9 @@ export function startServer(options:Partial<ServerConfig>={}) {
     const resume=typeof m.resume==='string'&&/^[\w-]{43}$/.test(m.resume)?m.resume:undefined;
     const existing=resume?store.resume(resume):null;
     const name=safeText(m.name,24);
-    if(!existing&&!name){error(ws,'Spielername fehlt.');return;}
-    const issued=existing?{profile:existing,token:resume!}:store.create(name);
+    if(!ws.data.portal&&!existing&&!name){error(ws,'Spielername fehlt.');return;}
+    const portal=ws.data.portal;
+    const issued=portal?{profile:store.portalProfile(portal.kind+':'+portal.id,safeText(portal.name,24)),token:null}:existing?{profile:existing,token:resume!}:store.create(name);
     let p=profiles.get(issued.profile.id);
     if(!p){
       // Positive human IDs stay separate from the simulation's non-player ID range.
@@ -175,7 +199,19 @@ export function startServer(options:Partial<ServerConfig>={}) {
         if(typeof m.sent==='number'&&Number.isFinite(m.sent))safeSend(ws,{type:'pong',sent:m.sent});
         return;
       case 'list':safeSend(ws,{type:'rooms',rooms:publicRooms()});return;
+      case 'portalJoin': {
+        const code=safeText(m.code,10).toUpperCase();
+        if(!ws.data.portal){safeSend(ws,{type:'portalJoinResult',code,ok:false,message:'Portal-Anmeldung fehlt.'});return;}
+        const r=rooms.get(code);
+        if(!r||r.private||r.status!=='lobby'||!peers.get(r.host)?.socket|| (p.room!==r.code && members(r).filter(q=>!q.spectating).length>=cfg.maxPlayers)){
+          safeSend(ws,{type:'portalJoinResult',code,ok:false,message:'Die Lobby ist privat, nicht mehr verfügbar oder voll.'});return;
+        }
+        try{joinRoom(p,r);safeSend(ws,{type:'portalJoinResult',code,ok:p.room===r.code&&!p.spectating});}
+        catch{safeSend(ws,{type:'portalJoinResult',code,ok:false,message:'Die Lobby konnte nicht betreten werden.'});}
+        return;
+      }
       case 'profile':{
+        if(ws.data.portal)throw new Error('Ändere deinen Namen im Portal.');
         const name=safeText(m.name,24);if(!name)throw new Error('Spielername fehlt.');
         if(p.room)throw new Error('Verlasse die Lobby zum Ändern des Profils.');
         const updated=store.update(p.profile.id,name);if(updated)p.profile=updated;
@@ -337,8 +373,16 @@ export function startServer(options:Partial<ServerConfig>={}) {
     if(candidate!==root&&!candidate.startsWith(root+sep))return json({error:'Ungültiger Pfad'},400);
     const file=Bun.file(ext?candidate:resolve(root,'index.html'));
     if(!await file.exists())return json({error:ext?'Datei nicht gefunden':'Client fehlt. Zuerst bun run build ausführen.'},ext?404:503);
-    return new Response(req.method==='HEAD'?null:file,{headers:{...ordinaryHeaders,'Content-Type':file.type,
-      'Cache-Control':ext&&ext!=='.html'&&/[-.][a-z0-9]{8,}\./i.test(path)?'public,max-age=31536000,immutable':'no-cache'}});
+    const headers=new Headers({...ordinaryHeaders,'Content-Type':file.type,
+      'Cache-Control':ext&&ext!=='.html'&&/[-.][a-z0-9]{8,}\./i.test(path)?'public,max-age=31536000,immutable':'no-cache'});
+    if(portalOrigin&&req.method==='GET'&&(!ext||ext==='.html')){
+      headers.set('Cache-Control','private, no-store');
+      try{
+        const session=await portalFetch('/api/auth/session',req);
+        if(session.ok)for(const value of session.headers.getSetCookie())headers.append('Set-Cookie',value);
+      }catch{}
+    }
+    return new Response(req.method==='HEAD'?null:file,{headers});
   }
   const server=Bun.serve<SocketState>({
     hostname:cfg.hostname,port:cfg.port,
@@ -356,7 +400,9 @@ export function startServer(options:Partial<ServerConfig>={}) {
         if(!originAllowed(req,url))return json({error:'WebSocket-Origin nicht erlaubt'},403);
         if(stopping||sockets.size>=Math.max(64,cfg.maxPlayers*8))return json({error:'Server ausgelastet'},503);
         const now=Date.now();
-        if(server.upgrade(req,{data:{opened:now,seen:now,inputAt:now,inputCount:0,controlAt:now,controlCount:0,bad:0,lastSeq:0,seqOffset:0}}))return;
+        const portal=portalOrigin?await portalIdentity(req):undefined;
+        if(portalOrigin&&!portal)return json({error:'Portal-Anmeldung fehlt oder ist abgelaufen.'},401);
+        if(server.upgrade(req,{data:{portal,opened:now,seen:now,inputAt:now,inputCount:0,controlAt:now,controlCount:0,bad:0,lastSeq:0,seqOffset:0}}))return;
         return json({error:'WebSocket-Upgrade erforderlich'},426);
       }
       if(path.startsWith('/api/admin/')){

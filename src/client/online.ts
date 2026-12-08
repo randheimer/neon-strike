@@ -10,8 +10,9 @@ export type Score = { id: number; name?: string; kills?: number; score?: number;
 export type MatchResult = { winner?: number; scores?: Score[] };
 type LobbyChange = { map?: number; mode?: string; teams?: number };
 type Wire =
-  | { type: 'welcome'; id: number; token: string; tickRate: number; snapshotRate?: number; profile?: {name: string; matches?:number; wins?:number; kills?:number; score?:number} }
+  | { type: 'welcome'; id: number; token: string|null; tickRate: number; snapshotRate?: number; profile?: {name: string; matches?:number; wins?:number; kills?:number; score?:number} }
   | { type: 'lobby'; room: Room | null }
+  | { type: 'portalJoinResult'; code:string; ok:boolean; message?:string }
   | { type: 'rooms'; rooms: Room[] }
   | ({ type: 'match' } & Match)
   | ({ type: 'result' } & MatchResult)
@@ -124,7 +125,7 @@ export class Online {
   connect(rawName: string, password = '') {
     const name = rawName.trim();
     if (name.length < 2 || name.length > 24) { this.error('Spielername: 2 bis 24 Zeichen.'); return; }
-    const url = new URL('/ws', location.origin);
+    const url = new URL('./ws', import.meta.url);
     url.protocol = location.protocol === 'https:' ? 'wss:' : 'ws:';
     this.close(url.href !== this.endpoint || name !== this.name);
     this.endpoint = url.href; this.name = name; this.password = password;
@@ -197,7 +198,7 @@ export class Online {
   private handle(wire: Wire) {
     switch(wire.type) {
       case 'welcome':
-        this.id=wire.id; this.token=wire.token;storage('ns-online-profile-'+this.name,wire.token); this.tickRate=wire.tickRate;this.snapshotRate=wire.snapshotRate??15;this.profile=wire.profile; this.state='online';
+        this.id=wire.id; this.token=wire.token??undefined;if(wire.token)storage('ns-online-profile-'+this.name,wire.token); this.tickRate=wire.tickRate;this.snapshotRate=wire.snapshotRate??15;this.profile=wire.profile; this.state='online';
         storage('ns-online-name',this.name);
         this.pingAt=0;this.lateStreak=0; this.retries=0; this.lastError='';
         this.rooms=[]; this.roomsState='loading';
@@ -215,6 +216,14 @@ export class Online {
         this.room=wire.room??undefined;
         if(this.roomRequest==='join'||this.roomRequest==='create') this.clearRoomRequest();
         if(!this.room) { this.match=undefined; this.joinedGame=false; this.latest=undefined; }
+        break;
+      case 'portalJoinResult':
+        if(this.portalJoinRequest?.code===wire.code){
+          const request=this.portalJoinRequest;
+          this.portalJoinRequest=undefined;
+          request.complete(wire.ok);
+        }
+        if(!wire.ok)this.lastError=wire.message??'Beitritt fehlgeschlagen.';
         break;
       case 'rooms':
         if(this.roomsTimer) clearTimeout(this.roomsTimer);
@@ -444,6 +453,27 @@ export class Online {
         if(this.room) navigator.clipboard?.writeText(this.room.code).catch(()=>this.error('Kopieren nicht verfügbar. Der Code steht in der Lobby.'));
         break;
     }
+  }
+
+  private portalJoinRequest?:{code:string;complete:(ok:boolean)=>void};
+  public portalRoom():string|null {
+    return this.room&&!this.room.private&&this.room.status==='lobby'?this.room.code:null;
+  }
+  public async joinFromPortal(raw:string):Promise<boolean>{
+    const code=typeof raw==='string'?raw.trim().toUpperCase():'';
+    if(!/^[A-F0-9]{8}$/.test(code)||this.joinedGame||this.portalJoinRequest)return false;
+    if(!this.connected){
+      if(this.state==='idle')this.connect(this.name||'Portal-Spieler',this.password);
+      const end=Date.now()+5000;
+      while(!this.connected&&this.state!=='idle'&&Date.now()<end)await new Promise(r=>setTimeout(r,60));
+    }
+    if(!this.connected||this.portalJoinRequest)return false;
+    return new Promise(resolve=>{
+      const timer=setTimeout(()=>complete(false),5000);
+      const complete=(ok:boolean)=>{clearTimeout(timer);if(this.portalJoinRequest?.complete===complete)this.portalJoinRequest=undefined;resolve(ok);};
+      this.portalJoinRequest={code,complete};
+      if(!this.send({type:'portalJoin',code}))complete(false);
+    });
   }
 
   private join(code: string) {

@@ -5285,7 +5285,6 @@ struct SkyOut{@builtin(position) pos:vec4<f32>,@location(0) uv:vec2<f32>};
       KeyX: "floor",
       KeyC: "ramp",
       KeyV: "roof",
-      F1: "wall",
       F2: "floor",
       F3: "ramp",
       F4: "roof",
@@ -6030,6 +6029,16 @@ struct SkyOut{@builtin(position) pos:vec4<f32>,@location(0) uv:vec2<f32>};
   }
 
   const online = new Online();
+  (window as Window & {gridGame?:{game:string;currentRoom:()=>string|null;joinRoom:(code:string)=>Promise<boolean>}}).gridGame={
+    game:'neon-strike',
+    currentRoom:()=>online.portalRoom(),
+    async joinRoom(code){
+      if(mode==='playing')return false;
+      homePage='online';
+      menu('menu');
+      return online.joinFromPortal(code);
+    }
+  };
   const motionDebug = new URLSearchParams(location.search).get("motion-debug") === "1";
   const NET_KEYS = {
     Forward: 1,
